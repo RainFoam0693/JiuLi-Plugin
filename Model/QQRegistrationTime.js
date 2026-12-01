@@ -221,8 +221,12 @@ async function fetchPrivileges (bot, target) {
           return ""
         }
         const level = toNumber(item.guestLevel ?? item.level)
-        const label = `${item.guestIsYear ? "年费" : ""}${name}${level ? ` LV${level}` : ""}`
-        const rawIcon = item.guestSmallIcon || item.smallIcon || item.guestIcon || item.icon || item.iconUrl || item.logo || ""
+        const label = `${item.guestIsYear ? "年费" : ""}${name}${level && level !== -1 ? ` LV${level}` : ""}`
+        const isCF = item.guestPrivilege === "cf" || item.privilege === "cf" || name === "CF游戏特权"
+        const guestLevel = toNumber(item.guestLevel)
+        const rawIcon = isCF && Number.isInteger(guestLevel) && guestLevel > 0
+          ? `https://qzonestyle.gtimg.cn/qzone/qzact/act/external/club-index/cf/light_${guestLevel}.png`
+          : item.guestSmallIcon || item.smallIcon || item.guestIcon || item.icon || item.iconUrl || item.logo || ""
         let icon = ""
         try {
           const url = new URL(String(rawIcon).replace(/^\/\//, "https://"))

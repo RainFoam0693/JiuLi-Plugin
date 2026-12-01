@@ -1,5 +1,6 @@
 {
   "name": "JiuLi-Plugin",
+  "version": "3.0.2",
   "type": "module",
   "author": "RainFoam0693",
   "dependencies": {
