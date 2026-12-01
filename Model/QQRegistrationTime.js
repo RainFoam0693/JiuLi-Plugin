@@ -78,7 +78,10 @@ export function formatArchive (bot, target, profile, privileges = {}, status) {
     businesses: Array.isArray(privileges.items) ? privileges.items : [],
     businessBadges: (privileges.badges || []).map(item => ({
       ...item,
-      localIcon: /QQ大会员/.test(item.label) ? "business-bvip.png"
+      localIcon: /大王卡|大王超级会员|腾讯王卡/.test(item.label) ? "business-wk.png"
+        : /QQ音乐超级会员/.test(item.label) ? "business-green_svip.png"
+        : /豪华绿钻|绿钻/.test(item.label) ? "business-green.png"
+        : /QQ大会员/.test(item.label) ? "business-bvip.png"
         : /豪华黄钻|黄钻/.test(item.label) ? "business-hz.png"
         : !/音乐/.test(item.label) && /超级会员/.test(item.label) ? "business-svip.png"
         : !/音乐/.test(item.label) && /QQ会员/.test(item.label) ? "business-vip.png" : ""
