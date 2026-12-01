@@ -76,6 +76,13 @@ export function formatArchive (bot, target, profile, privileges = {}, status) {
     registrationElapsed: registration.elapsed,
     avatarChanged: avatarChanged.time,
     businesses: Array.isArray(privileges.items) ? privileges.items : [],
+    businessBadges: (privileges.badges || []).map(item => ({
+      ...item,
+      localIcon: /QQ大会员/.test(item.label) ? "business-bvip.png"
+        : /豪华黄钻|黄钻/.test(item.label) ? "business-hz.png"
+        : !/音乐/.test(item.label) && /超级会员/.test(item.label) ? "business-svip.png"
+        : !/音乐/.test(item.label) && /QQ会员/.test(item.label) ? "business-vip.png" : ""
+    })),
     businessAvailable: Boolean(privileges.available),
     generatedAt: DATE_FORMATTER.format(new Date())
   }
@@ -205,15 +212,24 @@ async function fetchPrivileges (bot, target) {
 
       const data = await response.json()
       const list = Array.isArray(data?.data?.comparePrivileges) ? data.data.comparePrivileges : []
-      const items = list.map(item => {
+      const badges = list.map(item => {
         const name = cleanText(item.guestName || item.name)
         if (!name) {
           return ""
         }
         const level = toNumber(item.guestLevel ?? item.level)
-        return `${item.guestIsYear ? "年费" : ""}${name}${level ? ` LV${level}` : ""}`
+        const label = `${item.guestIsYear ? "年费" : ""}${name}${level ? ` LV${level}` : ""}`
+        const rawIcon = item.guestSmallIcon || item.smallIcon || item.guestIcon || item.icon || item.iconUrl || item.logo || ""
+        let icon = ""
+        try {
+          const url = new URL(String(rawIcon).replace(/^\/\//, "https://"))
+          if (url.protocol === "https:" && /\.(?:qq\.com|gtimg\.cn|qpic\.cn|cdn-go\.cn)$/.test(url.hostname)) {
+            icon = url.href
+          }
+        } catch {}
+        return { label, icon }
       }).filter(Boolean)
-      return { available: true, items: [...new Set(items)] }
+      return { available: true, items: [...new Set(badges.map(item => item.label))], badges }
     } finally {
       clearTimeout(timer)
     }
