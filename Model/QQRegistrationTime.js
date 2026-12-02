@@ -48,12 +48,6 @@ export async function queryQQArchive (bot, target) {
   return formatArchive(bot, target, profile, privileges, status)
 }
 
-export async function queryQQSummary (bot, target) {
-  const [profile, status] = await Promise.all([fetchICQQProfile(bot, target), fetchStatus(bot, target)])
-  if (!profile || (!profile.nickname && !profile.regTimestamp)) return null
-  return formatArchive(bot, target, profile, {}, status)
-}
-
 export function formatArchive (bot, target, profile, privileges = {}, status) {
   const registration = describeTimestamp(profile.regTimestamp, true)
   const avatarChanged = describeTimestamp(profile.avatarTimestamp)
@@ -337,13 +331,12 @@ function parseBirthday (value) {
   if (typeof value === "string") {
     return value
   }
-  if (!(value instanceof Uint8Array) || value.length < 4) {
-    return ""
-  }
-  const year = (value[0] << 8) | value[1]
-  const month = value[2]
-  const day = value[3]
-  if (!month || !day) {
+  const bytes = value instanceof Uint8Array ? value : value?.toBuffer?.()
+  const [year, month, day] = bytes?.length >= 4
+    ? [(bytes[0] << 8) | bytes[1], bytes[2], bytes[3]]
+    : [value?.year, value?.month, value?.day].map(Number)
+  if (!Number.isInteger(month) || month < 1 || month > 12 ||
+      !Number.isInteger(day) || day < 1 || day > 31) {
     return ""
   }
   return `${year || "----"}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`
@@ -423,7 +416,7 @@ function getRelationship (bot, target, remark) {
 }
 
 function formatBirthday (value) {
-  const birthday = cleanText(value)
+  const birthday = cleanText(parseBirthday(value))
   return birthday || "未公开"
 }
 
