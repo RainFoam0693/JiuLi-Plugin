@@ -48,6 +48,12 @@ export async function queryQQArchive (bot, target) {
   return formatArchive(bot, target, profile, privileges, status)
 }
 
+export async function queryQQSummary (bot, target) {
+  const [profile, status] = await Promise.all([fetchICQQProfile(bot, target), fetchStatus(bot, target)])
+  if (!profile || (!profile.nickname && !profile.regTimestamp)) return null
+  return formatArchive(bot, target, profile, {}, status)
+}
+
 export function formatArchive (bot, target, profile, privileges = {}, status) {
   const registration = describeTimestamp(profile.regTimestamp, true)
   const avatarChanged = describeTimestamp(profile.avatarTimestamp)
