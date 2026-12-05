@@ -69,6 +69,7 @@ export class QQRegistrationTime extends plugin {
           deviceScaleFactor: 3,
           pageGotoParams: { waitUntil: "networkidle2" }
         })
+        if (!image) throw new Error("截图未返回图片")
         await e.reply(image, true)
       } catch (renderError) {
         logger.warn(`[JiuLi-Plugin][QQ账号档案] 图片渲染失败，已降级为文本：${renderError?.message || renderError}`)
@@ -103,17 +104,18 @@ async function getLocalBg () {
 async function getBgData () {
   const url = "https://t.alcy.cc/mp"
   for (let index = 0; index < 3; index++) {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 3000)
     try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 3000)
       const response = await fetch(url, { signal: controller.signal })
-      clearTimeout(timeout)
       const contentType = response.headers.get("content-type") || ""
       if (response.ok && contentType.startsWith("image/")) {
         const buffer = Buffer.from(await response.arrayBuffer())
         return `data:${contentType.split(";")[0]};base64,${buffer.toString("base64")}`
       }
-    } catch {}
+    } catch {} finally {
+      clearTimeout(timeout)
+    }
     if (index < 2) {
       await new Promise(resolve => setTimeout(resolve, 500))
     }
