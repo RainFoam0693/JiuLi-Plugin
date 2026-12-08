@@ -8,7 +8,7 @@ import {
   QQ_REGISTRATION_RULE,
   archiveToText,
   getTargetQQ,
-  isICQQ,
+  supportsQQArchive,
   queryQQArchive
 } from "../Model/QQRegistrationTime.js"
 
@@ -21,8 +21,8 @@ const bgDir = path.join(pluginRoot, "Resources", "Code", "bg")
 export class QQRegistrationTime extends plugin {
   constructor () {
     super({
-      name: "QQ账号档案-ICQQ",
-      dsc: "通过 ICQQ 查询 QQ 注册时间和公开资料",
+      name: "QQ账号档案",
+      dsc: "通过 ICQQ 或 NapCat/OneBot 查询 QQ 注册时间和公开资料",
       event: "message",
       priority: -Infinity,
       rule: [
@@ -35,8 +35,8 @@ export class QQRegistrationTime extends plugin {
   }
 
   async queryQQProfile (e) {
-    if (!isICQQ(e.bot)) {
-      await e.reply("QQ 注册时间查询仅支持 ICQQ 适配器", true)
+    if (!supportsQQArchive(e.bot)) {
+      await e.reply("QQ 注册信息查询支持 ICQQ 和 NapCat/OneBot 适配器", true)
       return true
     }
 
@@ -53,7 +53,7 @@ export class QQRegistrationTime extends plugin {
         getBaiduLatency()
       ])
       if (!data) {
-        await e.reply("查询失败：ICQQ 未返回该账号的公开资料", true)
+        await e.reply("查询失败：协议未返回该账号的公开资料", true)
         return true
       }
 

@@ -22,6 +22,35 @@ export function isICQQ (bot) {
   return adapterName.includes("icqq") || versionName.includes("icqq")
 }
 
+export function supportsQQArchive (bot) {
+  return isICQQ(bot) || typeof bot?.sendApi === "function" || /napcat|onebot/i.test(String(bot?.adapter?.name || bot?.version?.name || ""))
+}
+
+export async function fetchOneBotProfile (bot, target) {
+  let response
+  if (typeof bot.sendApi === "function") {
+    response = await bot.sendApi("get_stranger_info", { user_id: target, no_cache: true })
+  } else if (typeof bot.getStrangerInfo === "function") {
+    response = await bot.getStrangerInfo(target, true)
+  } else {
+    throw new Error("当前适配器未提供 get_stranger_info 接口")
+  }
+  if (!response || response.status === "failed" || response.retcode != null && Number(response.retcode) !== 0) {
+    throw new Error(response?.message || response?.wording || "NapCat 用户资料接口查询失败")
+  }
+  const raw = response.data ?? response
+  if (!raw || typeof raw !== "object") throw new Error("用户资料接口未返回有效数据")
+  const birthday = raw.birthday || (Number(raw.birthday_year) > 0 && Number(raw.birthday_month) > 0 && Number(raw.birthday_day) > 0
+    ? `${raw.birthday_year}-${String(raw.birthday_month).padStart(2, '0')}-${String(raw.birthday_day).padStart(2, '0')}` : undefined)
+  return normalizeNativeProfile({ ...raw,
+    level: raw.qqLevel ?? raw.qq_level ?? raw.level,
+    signature: raw.longNick ?? raw.signature ?? raw.personalSign,
+    birthday,
+    regTimestamp: raw.reg_time ?? raw.regTimestamp ?? raw.registrationTime,
+    avatarTimestamp: raw.avatar_changed_time ?? raw.avatarTimestamp
+  })
+}
+
 export function getTargetQQ (event, match) {
   const atList = Array.isArray(event?.at) ? event.at : [event?.at]
   const at = atList.find(value => /^\d+$/.test(String(value || "")))
@@ -35,6 +64,10 @@ export function getTargetQQ (event, match) {
 }
 
 export async function queryQQArchive (bot, target) {
+  if (!isICQQ(bot)) {
+    const profile = await fetchOneBotProfile(bot, target)
+    return profile.nickname || profile.regTimestamp ? formatArchive(bot, target, profile, {}, null) : null
+  }
   const [profile, privileges, status] = await Promise.all([
     fetchICQQProfile(bot, target),
     fetchPrivileges(bot, target),
@@ -94,7 +127,7 @@ export function formatArchive (bot, target, profile, privileges = {}, status) {
 export function archiveToText (data) {
   const businesses = data.businessAvailable
     ? data.businesses.join(" | ") || "未查询到已开通业务"
-    : "接口未返回"
+    : "接口未确认开通状态"
 
   return [
     "QQ 账号档案",
@@ -187,6 +220,31 @@ async function fetchStatus (bot, target) {
   }
 }
 
+// 业务对比目录不是已开通清单。只接受目标账号 guest 字段的明确开通状态。
+export function parseConfirmedMemberships (data) {
+  if (!data || data.code != null && Number(data.code) !== 0 || data.retcode != null && Number(data.retcode) !== 0) {
+    return { available: false, items: [], badges: [] }
+  }
+  const list = data?.data?.comparePrivileges
+  if (!Array.isArray(list)) return { available: false, items: [], badges: [] }
+  const badges = []
+  let unknown = false
+  for (const item of list) {
+    const name = cleanText(item?.guestName)
+    // 游戏等级、游戏特权和机器人自身的会员资料不能代表对方会员状态。
+    if (!name || !/会员|黄钻|绿钻|红钻|蓝钻|粉钻|紫钻/.test(name) || /游戏|特权|领取|体验/.test(name)) continue
+    const state = item.guestIsVip ?? item.guestIsOpen ?? item.guestIsValid ?? item.guestIsActive
+    const active = state === true || state === 1 || state === '1'
+    const inactive = state === false || state === 0 || state === '0' || state === -1 || state === '-1'
+    if (!active) { if (!inactive) unknown = true; continue }
+    const level = toNumber(item.guestLevel)
+    const yearly = item.guestIsYear === true || item.guestIsYear === 1 || item.guestIsYear === '1'
+    const label = `${yearly ? '年费' : ''}${name}${Number.isInteger(level) && level > 0 ? ` LV${level}` : ''}`
+    if (!badges.some(badge => badge.label === label)) badges.push({ label, icon: '' })
+  }
+  return { available: badges.length > 0 || !unknown, items: badges.map(item => item.label), badges }
+}
+
 async function fetchPrivileges (bot, target) {
   const client = bot?.sdk || bot
   const getCookies = bindMethod(bot, "getCookies") || bindMethod(client, "getCookies")
@@ -214,29 +272,7 @@ async function fetchPrivileges (bot, target) {
       }
 
       const data = await response.json()
-      const list = Array.isArray(data?.data?.comparePrivileges) ? data.data.comparePrivileges : []
-      const badges = list.map(item => {
-        const name = cleanText(item.guestName || item.name)
-        if (!name) {
-          return ""
-        }
-        const level = toNumber(item.guestLevel ?? item.level)
-        const label = `${item.guestIsYear ? "年费" : ""}${name}${level && level !== -1 ? ` LV${level}` : ""}`
-        const isCF = item.guestPrivilege === "cf" || item.privilege === "cf" || name === "CF游戏特权"
-        const guestLevel = toNumber(item.guestLevel)
-        const rawIcon = isCF && Number.isInteger(guestLevel) && guestLevel > 0
-          ? `https://qzonestyle.gtimg.cn/qzone/qzact/act/external/club-index/cf/light_${guestLevel}.png`
-          : item.guestSmallIcon || item.smallIcon || item.guestIcon || item.icon || item.iconUrl || item.logo || ""
-        let icon = ""
-        try {
-          const url = new URL(String(rawIcon).replace(/^\/\//, "https://"))
-          if (url.protocol === "https:" && /\.(?:qq\.com|gtimg\.cn|qpic\.cn|cdn-go\.cn)$/.test(url.hostname)) {
-            icon = url.href
-          }
-        } catch {}
-        return { label, icon }
-      }).filter(Boolean)
-      return { available: true, items: [...new Set(badges.map(item => item.label))], badges }
+      return parseConfirmedMemberships(data)
     } finally {
       clearTimeout(timer)
     }
