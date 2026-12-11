@@ -90,6 +90,23 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
     })
   }
 
+  await t.test("情侣 SVIP 等级仅使用本权益明确返回的 V1–V10", async () => {
+    const { parseConfirmedMemberships } = await import(pathToFileURL(path.join(fixture, "Model", "QQRegistrationTime.js")).href)
+    for (const [guestLevel, want] of [
+      ["10", "情侣SVIP LV10"],
+      [undefined, "情侣SVIP（等级未返回）"],
+      [true, "情侣SVIP（等级未返回）"],
+      [0, "情侣SVIP（等级未返回）"],
+      [11, "情侣SVIP（等级未返回）"]
+    ]) {
+      const { items } = parseConfirmedMemberships({ data: { comparePrivileges: [
+        { guestName: "超级会员", guestIsVip: 1, guestLevel: 6 },
+        { guestName: "情侣SVIP", guestIsVip: 1, guestLevel }
+      ] } })
+      assert.deepEqual(items, ["超级会员 LV6", want])
+    }
+  })
+
   await t.test("收到背景响应头但图片正文卡住时，重试后使用本地背景", async () => {
     globalThis.setTimeout = (cb, ms, ...args) => saved.setTimeout(cb, ms === 3000 ? 5 : ms === 500 ? 1 : ms, ...args)
     let requests = 0
