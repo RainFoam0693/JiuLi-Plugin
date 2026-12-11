@@ -111,7 +111,8 @@ export function formatArchive (bot, target, profile, privileges = {}, status) {
     businesses: Array.isArray(privileges.items) ? privileges.items : [],
     businessBadges: (privileges.badges || []).map(item => ({
       ...item,
-      localIcon: /大王卡|大王超级会员|腾讯王卡/.test(item.label) ? "business-wk.png"
+      localIcon: /情侣\s*(?:SVIP|超级会员)/i.test(item.label) ? ""
+        : /大王卡|大王超级会员|腾讯王卡/.test(item.label) ? "business-wk.png"
         : /QQ音乐超级会员/.test(item.label) ? "business-green_svip.png"
         : /豪华绿钻|绿钻/.test(item.label) ? "business-green.png"
         : /QQ大会员/.test(item.label) ? "business-bvip.png"
@@ -241,7 +242,14 @@ export function parseConfirmedMemberships (data) {
     const level = toNumber(item.guestLevel)
     const yearly = item.guestIsYear === true || item.guestIsYear === 1 || item.guestIsYear === '1'
     const label = `${yearly ? '年费' : ''}${name}${Number.isInteger(level) && level > 0 ? ` LV${level}` : ''}`
-    if (!badges.some(badge => badge.label === label)) badges.push({ label, icon: '' })
+    let icon = ""
+    if (isCoupleSvip) {
+      try {
+        const url = new URL(String(item.guestSmallIcon || item.smallIcon || item.guestIcon || item.icon || item.iconUrl || item.logo || "").replace(/^\/\//, "https://"))
+        if (url.protocol === "https:" && /(?:^|\.)(?:qq\.com|gtimg\.cn|qpic\.cn|cdn-go\.cn)$/.test(url.hostname)) icon = url.href
+      } catch {}
+    }
+    if (!badges.some(badge => badge.label === label)) badges.push({ label, icon })
   }
   return { available: badges.length > 0 || !unknown, items: badges.map(item => item.label), badges }
 }
