@@ -232,7 +232,8 @@ export function parseConfirmedMemberships (data) {
   for (const item of list) {
     const name = cleanText(item?.guestName)
     // 游戏等级、游戏特权和机器人自身的会员资料不能代表对方会员状态。
-    if (!name || !/会员|黄钻|绿钻|红钻|蓝钻|粉钻|紫钻/.test(name) || /游戏|特权|领取|体验/.test(name)) continue
+    const isCoupleSvip = /^(?:QQ\s*)?情侣\s*(?:SVIP|超级会员)(?:\s*(?:权益|特权))?$/i.test(name)
+    if (!name || (!isCoupleSvip && (!/会员|黄钻|绿钻|红钻|蓝钻|粉钻|紫钻/.test(name) || /游戏|特权|领取|体验/.test(name)))) continue
     const state = item.guestIsVip ?? item.guestIsOpen ?? item.guestIsValid ?? item.guestIsActive
     const active = state === true || state === 1 || state === '1'
     const inactive = state === false || state === 0 || state === '0' || state === -1 || state === '-1'

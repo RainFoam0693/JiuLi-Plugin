@@ -39,7 +39,7 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
   const invoke = async () => {
     const replies = []
     await new QQRegistrationTime().queryQQProfile({
-      bot, msg: "#QQ注册时间12345678", reply: async message => { replies.push(message) }
+      bot, msg: "#QQ注册信息12345678", reply: async message => { replies.push(message) }
     })
     return replies
   }
@@ -63,6 +63,33 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
       assert.match(replies[0][1], /昵称：测试用户/)
     })
   }
+  for (const name of ["情侣SVIP", "情侣超级会员特权"]) {
+    await t.test("ICQQ 命令显示目标账号明确开通的 " + name, async t => {
+      const previousFetch = globalThis.fetch
+      bot.getCookies = async () => "p_skey=offline-fixture"
+      t.after(() => { delete bot.getCookies; globalThis.fetch = previousFetch })
+      globalThis.fetch = async (url, options) => {
+        if (new URL(url).hostname !== "club.vip.qq.com") return previousFetch(url, options)
+        return { ok: true, json: async () => ({ code: 0, data: { comparePrivileges: [
+          { guestName: "超级会员", guestIsVip: 1, guestLevel: 6 },
+          { guestName: name, guestIsVip: 1, guestLevel: 1 },
+          { guestName: "QQ情侣SVIP", guestIsVip: 0 },
+          { guestName: "情侣SVIP权益" },
+          { guestName: "情侣SVIP 领取", guestIsVip: 1 },
+          { hostName: "情侣超级会员", hostIsVip: 1 }
+        ] } }) }
+      }
+      let rendered
+      globalThis.__jiuliTestScreenshot = async (_, data) => { rendered = data; return false }
+      const replies = await invoke()
+      const reply = replies[0][1]
+      assert.deepEqual(rendered.businessBadges.map(item => item.label), ["超级会员 LV6", name + " LV1"])
+      assert.ok(reply.includes("超级会员 LV6 | " + name + " LV1"))
+      assert.doesNotMatch(reply, /QQ情侣SVIP|情侣SVIP权益|情侣SVIP 领取/)
+      assert.equal(reply.split(" LV1").length - 1, 1)
+    })
+  }
+
   await t.test("收到背景响应头但图片正文卡住时，重试后使用本地背景", async () => {
     globalThis.setTimeout = (cb, ms, ...args) => saved.setTimeout(cb, ms === 3000 ? 5 : ms === 500 ? 1 : ms, ...args)
     let requests = 0
