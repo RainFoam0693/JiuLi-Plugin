@@ -47,15 +47,14 @@ export class QQRegistrationTime extends plugin {
     }
 
     try {
-      const [data, bgData, baiduLatency] = await Promise.all([
-        queryQQArchive(e.bot, target),
-        getBgData(),
-        getBaiduLatency()
-      ])
+      const bgPromise = getBgData().catch(() => "")
+      const latencyPromise = getBaiduLatency().catch(() => "TIMEOUT")
+      const data = await queryQQArchive(e.bot, target)
       if (!data) {
         await e.reply("查询失败：协议未返回该账号的公开资料", true)
         return true
       }
+      const [bgData, baiduLatency] = await Promise.all([bgPromise, latencyPromise])
 
       try {
         const image = await puppeteer.screenshot("QQRegistrationTime", {

@@ -242,13 +242,8 @@ export function parseConfirmedMemberships (data) {
     const level = toNumber(item.guestLevel)
     const yearly = item.guestIsYear === true || item.guestIsYear === 1 || item.guestIsYear === '1'
     const validLevel = Number.isInteger(level) && level > 0
-    // Couple SVIP has its own V1–V10 scale; do not infer it from another badge.
-    const rawLevel = item.guestLevel
-    const numericLevel = typeof rawLevel === "number" || (typeof rawLevel === "string" && /^\d+$/.test(rawLevel.trim()))
-    const suffix = isCoupleSvip
-      ? (numericLevel && validLevel && level <= 10 ? ` LV${level}` : "（等级未返回）")
-      : (validLevel ? ` LV${level}` : "")
-    const label = `${yearly ? '年费' : ''}${name}${suffix}`
+    const suffix = isCoupleSvip ? '' : (validLevel ? ` LV${level}` : '')
+    const label = `${yearly ? '年费 ' : ''}${name}${suffix}`
     let icon = ""
     if (isCoupleSvip) {
       try {

@@ -83,21 +83,21 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
       globalThis.__jiuliTestScreenshot = async (_, data) => { rendered = data; return false }
       const replies = await invoke()
       const reply = replies[0][1]
-      assert.deepEqual(rendered.businessBadges.map(item => item.label), ["超级会员 LV6", name + " LV1"])
-      assert.ok(reply.includes("超级会员 LV6 | " + name + " LV1"))
+      assert.deepEqual(rendered.businessBadges.map(item => item.label), ["超级会员 LV6", name])
+      assert.ok(reply.includes("超级会员 LV6 | " + name))
       assert.doesNotMatch(reply, /QQ情侣SVIP|情侣SVIP权益|情侣SVIP 领取/)
-      assert.equal(reply.split(" LV1").length - 1, 1)
+      assert.equal(reply.split(" LV1").length - 1, 0)
     })
   }
 
-  await t.test("情侣 SVIP 等级仅使用本权益明确返回的 V1–V10", async () => {
+    await t.test("情侣 SVIP 不显示等级，其他特权保留等级", async () => {
     const { parseConfirmedMemberships } = await import(pathToFileURL(path.join(fixture, "Model", "QQRegistrationTime.js")).href)
     for (const [guestLevel, want] of [
-      ["10", "情侣SVIP LV10"],
-      [undefined, "情侣SVIP（等级未返回）"],
-      [true, "情侣SVIP（等级未返回）"],
-      [0, "情侣SVIP（等级未返回）"],
-      [11, "情侣SVIP（等级未返回）"]
+      ["10", "情侣SVIP"],
+      [undefined, "情侣SVIP"],
+      [true, "情侣SVIP"],
+      [0, "情侣SVIP"],
+      [11, "情侣SVIP"]
     ]) {
       const { items } = parseConfirmedMemberships({ data: { comparePrivileges: [
         { guestName: "超级会员", guestIsVip: 1, guestLevel: 6 },
