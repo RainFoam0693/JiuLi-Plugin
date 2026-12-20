@@ -5,6 +5,8 @@ import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { getTargetQQ, QQ_REGISTRATION_RULE, queryQQArchive, supportsQQArchive } from "../Model/QQRegistrationTime.js"
+
 const source = fileURLToPath(new URL("../", import.meta.url))
 
 test("QQ 账号档案：图片成功、截图失败降级和背景下载超时", async t => {
@@ -36,10 +38,10 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
 
   const { QQRegistrationTime } = await import(pathToFileURL(path.join(fixture, "Apps", "QQRegistrationTime.js")).href)
   const bot = { adapter: { name: "ICQQ" }, getProfile: async () => ({ nickname: "测试用户", regTimestamp: 1700000000 }) }
-  const invoke = async () => {
+  const invoke = async (event = {}) => {
     const replies = []
     await new QQRegistrationTime().queryQQProfile({
-      bot, msg: "#QQ注册信息12345678", reply: async message => { replies.push(message) }
+      bot, msg: "#QQ注册信息12345678", ...event, reply: async message => { replies.push(message) }
     })
     return replies
   }
@@ -50,6 +52,18 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
     const image = { type: "image", file: "test.png" }
     globalThis.__jiuliTestScreenshot = async () => image
     assert.deepEqual(await invoke(), [image])
+  })
+  await t.test("图片和文字仅在主人私聊时显示好友备注", async () => {
+    const friendBot = { ...bot, fl: new Map([[12345678, { remark: "私人备注" }]]) }
+    let rendered
+    globalThis.__jiuliTestScreenshot = async (_, data) => { rendered = data; return false }
+    for (const [message_type, isMaster, visible] of [
+      ["group", true, false], ["private", false, false], ["private", true, true]
+    ]) {
+      const [reply] = await invoke({ bot: friendBot, message_type, isMaster })
+      assert.equal(rendered.relationship.includes("私人备注"), visible)
+      assert.equal(reply[1].includes("私人备注"), visible)
+    }
   })
   for (const [name, screenshot] of [
     ["返回 false", async () => false],
@@ -130,4 +144,66 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
     assert.equal(background, "data:image/png;base64,bG9jYWw=")
     assert.equal(requests, 3)
   })
+})
+
+test("优先使用明确输入的 QQ 号，缺省时依次使用 @ 和发送者", () => {
+  const event = { at: ["all", 56789], user_id: 67890 }
+  assert.equal(getTargetQQ(event, "#QQ注册信息12345".match(QQ_REGISTRATION_RULE)), 12345)
+  assert.equal(getTargetQQ(event, "#QQ注册时间123".match(QQ_REGISTRATION_RULE)), null)
+  assert.equal(getTargetQQ(event, "#QQ注册".match(QQ_REGISTRATION_RULE)), 56789)
+  assert.equal(getTargetQQ({ user_id: 67890 }, "#QQ注册".match(QQ_REGISTRATION_RULE)), 67890)
+})
+
+test("ICQQ 从原型上的协议字段补查注册时间，仅合并目标账号的缺失资料", async () => {
+  const profile = (uin, fields) => Object.create({ 3: uin, 2: Object.create(fields) })
+  const field = (id, value) => Object.create({ 1: id, 2: value })
+  const bot = {
+    adapter: { name: "ICQQ" },
+    sdk: {
+      getProfile: async () => ({ nickname: "首选昵称", level: 0, regTimestamp: 0 }),
+      sendOidbSvcTrpcTcp: async () => Object.create({ 1: [
+        profile(23456, { 1: field(20026, 1700000000) }),
+        profile(12345, { 1: field(20026, 1600000000), 2: [
+          field(20002, "备用昵称"), field(20004, "广东"), field(20020, "深圳")
+        ] })
+      ] })
+    }
+  }
+  const data = await queryQQArchive(bot, 12345)
+  assert.equal(data.registrationTime, "2020-09-13 20:26:40")
+  assert.equal(data.nickname, "首选昵称")
+  assert.equal(data.location, "广东 · 深圳")
+  assert.equal(data.level, "LV0")
+})
+
+test("ICQQ 已有有效注册时间时跳过补查，备用接口缺数据时仍可显示昵称", async () => {
+  let requests = 0
+  const bot = {
+    adapter: { name: "ICQQ" },
+    getProfile: async () => ({ nickname: "测试", regTimestamp: 1600000000000 }),
+    sendOidbSvcTrpcTcp: async () => { requests++; return {} }
+  }
+  assert.equal((await queryQQArchive(bot, 12345)).registrationTime, "2020-09-13 20:26:40")
+  assert.equal(requests, 0)
+  bot.getProfile = async () => ({ uin: 12345, nickname: "测试" })
+  const partial = await queryQQArchive(bot, 12345)
+  assert.equal(requests, 1)
+  assert.equal(partial.nickname, "测试")
+  assert.equal(partial.registrationTime, "协议未返回")
+})
+
+test("识别可查询的 OneBot 接口，排除只有通用 sendApi 的其他适配器", async () => {
+  assert.equal(supportsQQArchive({ adapter: { name: "OneBotv11" } }), false)
+  assert.equal(supportsQQArchive({ adapter: { name: "Milky" }, sendApi () {} }), false)
+  assert.equal(supportsQQArchive({ getStrangerInfo () {} }), true)
+  const bot = {
+    adapter: { name: "OneBotv11" },
+    sendApi: async (action, params) => {
+      assert.equal(action, "get_stranger_info")
+      assert.equal(params.user_id, 12345)
+      return { retcode: 0, data: { nickname: "测试", reg_time: 1600000000 } }
+    }
+  }
+  assert.equal(supportsQQArchive(bot), true)
+  assert.equal((await queryQQArchive(bot, 12345)).registrationTime, "2020-09-13 20:26:40")
 })

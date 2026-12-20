@@ -49,7 +49,8 @@ export class QQRegistrationTime extends plugin {
     try {
       const bgPromise = getBgData().catch(() => "")
       const latencyPromise = getBaiduLatency().catch(() => "TIMEOUT")
-      const data = await queryQQArchive(e.bot, target)
+      const showRemark = e.isMaster === true && (e.isPrivate || e.message_type === "private")
+      const data = await queryQQArchive(e.bot, target, { showRemark })
       if (!data) {
         await e.reply("查询失败：协议未返回该账号的公开资料", true)
         return true

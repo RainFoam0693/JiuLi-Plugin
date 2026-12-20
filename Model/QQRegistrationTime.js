@@ -1,6 +1,6 @@
 const PROFILE_KEYS = [
   101, 102, 103, 105, 107, 20002, 20003, 20004,
-  20009, 20011, 20021, 20026, 20031, 20037, 27394
+  20009, 20011, 20020, 20021, 20026, 20031, 20037, 27394
 ]
 const PROFILE_KEY_SET = new Set(PROFILE_KEYS)
 const DATE_FORMATTER = new Intl.DateTimeFormat("sv-SE", {
@@ -23,12 +23,21 @@ export function isICQQ (bot) {
 }
 
 export function supportsQQArchive (bot) {
-  return isICQQ(bot) || typeof bot?.sendApi === "function" || /napcat|onebot/i.test(String(bot?.adapter?.name || bot?.version?.name || ""))
+  if (isICQQ(bot)) {
+    return ["getProfile", "sendOidbSvcTrpcTcp", "getStrangerInfo", "pickUser"]
+      .some(key => typeof bot[key] === "function" || typeof bot.sdk?.[key] === "function")
+  }
+  return typeof bot?.getStrangerInfo === "function" || hasOneBotApi(bot)
+}
+
+function hasOneBotApi (bot) {
+  const names = [bot?.adapter?.name, bot?.version?.name, bot?.version?.app_name]
+  return typeof bot?.sendApi === "function" && names.some(name => /napcat|onebot/i.test(name))
 }
 
 export async function fetchOneBotProfile (bot, target) {
   let response
-  if (typeof bot.sendApi === "function") {
+  if (hasOneBotApi(bot)) {
     response = await bot.sendApi("get_stranger_info", { user_id: target, no_cache: true })
   } else if (typeof bot.getStrangerInfo === "function") {
     response = await bot.getStrangerInfo(target, true)
@@ -54,7 +63,7 @@ export async function fetchOneBotProfile (bot, target) {
 export function getTargetQQ (event, match) {
   const atList = Array.isArray(event?.at) ? event.at : [event?.at]
   const at = atList.find(value => /^\d+$/.test(String(value || "")))
-  const value = at || match?.[1] || event?.user_id
+  const value = match?.[1] ?? at ?? event?.user_id
   if (!/^\d+$/.test(String(value || ""))) {
     return null
   }
@@ -63,36 +72,28 @@ export function getTargetQQ (event, match) {
   return Number.isSafeInteger(target) && target >= 10000 ? target : null
 }
 
-export async function queryQQArchive (bot, target) {
-  if (!isICQQ(bot)) {
-    const profile = await fetchOneBotProfile(bot, target)
-    return profile.nickname || profile.regTimestamp ? formatArchive(bot, target, profile, {}, null) : null
-  }
-  const [profile, privileges, status] = await Promise.all([
-    fetchICQQProfile(bot, target),
-    fetchPrivileges(bot, target),
-    fetchStatus(bot, target)
-  ])
+export async function queryQQArchive (bot, target, options) {
+  const [profile, privileges, status] = isICQQ(bot)
+    ? await Promise.all([fetchICQQProfile(bot, target), fetchPrivileges(bot, target), fetchStatus(bot, target)])
+    : [await fetchOneBotProfile(bot, target), {}, null]
 
-  if (!profile || (!profile.nickname && !profile.regTimestamp)) {
-    return null
-  }
-
-  return formatArchive(bot, target, profile, privileges, status)
+  if (!cleanText(profile.nickname) && !normalizeTimestamp(profile.regTimestamp)) return null
+  return formatArchive(bot, target, profile, privileges, status, options)
 }
 
-export function formatArchive (bot, target, profile, privileges = {}, status) {
+export function formatArchive (bot, target, profile, privileges = {}, status, { showRemark = false } = {}) {
   const registration = describeTimestamp(profile.regTimestamp, true)
   const avatarChanged = describeTimestamp(profile.avatarTimestamp)
   const level = toNumber(profile.level)
   const gender = formatGender(profile.sex)
-  const location = [cleanText(profile.country), cleanText(profile.city)].filter(Boolean).join(" · ") || "未公开"
+  const regions = [profile.country, profile.province, profile.city].map(value => cleanText(value)).filter(Boolean)
+  const location = [...new Set(regions)].join(" · ") || cleanText(profile.area) || "未公开"
 
   return {
     target,
     avatar: `https://q.qlogo.cn/g?b=qq&s=640&nk=${target}`,
     nickname: cleanText(profile.nickname) || "未知用户",
-    relationship: getRelationship(bot, target, profile.remark),
+    relationship: getRelationship(bot, target, showRemark, profile.remark),
     status: formatStatus(status),
     level: level === undefined ? "未公开" : `LV${level}`,
     levelIcons: level === undefined ? "" : levelIcons(level),
@@ -160,14 +161,22 @@ export function archiveToText (data) {
 
 async function fetchICQQProfile (bot, target) {
   const client = bot?.sdk || bot
-  const getProfile = bindMethod(bot, "getProfile") || bindMethod(client, "getProfile")
+  const profile = {}
+  // 各接口的资料可能不完整。只补缺失字段，避免空值覆盖已查到的昵称和等级。
+  function supplement (fields) {
+    for (const [key, value] of Object.entries(fields)) {
+      if (value == null || (typeof value === "string" && !value.trim())) continue
+      if (key === "regTimestamp" && !normalizeTimestamp(value)) continue
+      profile[key] ??= value
+    }
+  }
 
+  const getProfile = bindMethod(bot, "getProfile") || bindMethod(client, "getProfile")
   if (getProfile) {
     try {
-      const profile = await getProfile(target, profileParsers())
-      if (profile && Object.keys(profile).length > 1) {
-        return normalizeNativeProfile(profile)
-      }
+      const data = await getProfile(target, profileParsers())
+      if (data) supplement(normalizeNativeProfile(data))
+      if (profile.regTimestamp && profile.nickname) return profile
     } catch (error) {
       logger.debug(`[JiuLi-Plugin][QQ账号档案] getProfile 降级：${error?.message || error}`)
     }
@@ -180,32 +189,34 @@ async function fetchICQQProfile (bot, target) {
         1: [target],
         3: { 1: PROFILE_KEYS }
       }, { message_type: 0 })
-      const fields = collectProfileFields(response)
-      if (fields.size) {
-        return normalizeFieldProfile(fields)
-      }
+      const fields = collectProfileFields(response, target)
+      if (fields.size) supplement(normalizeFieldProfile(fields))
     } catch (error) {
       logger.debug(`[JiuLi-Plugin][QQ账号档案] 0xfe1_2 降级：${error?.message || error}`)
     }
   }
 
+  // 当前 ICQQ 的基础资料接口只返回昵称、性别、年龄和地区。
+  if (profile.nickname) return profile
   const getStrangerInfo = bindMethod(bot, "getStrangerInfo") || bindMethod(client, "getStrangerInfo")
   if (getStrangerInfo) {
     try {
       const basic = await getStrangerInfo(target)
-      if (basic) {
-        return normalizeNativeProfile(basic)
-      }
+      if (basic) supplement(normalizeNativeProfile(basic))
     } catch (error) {
       logger.debug(`[JiuLi-Plugin][QQ账号档案] getStrangerInfo 降级：${error?.message || error}`)
     }
   }
-
-  const user = typeof bot?.pickUser === "function" ? bot.pickUser(target) : client?.pickUser?.(target)
-  if (typeof user?.getSimpleInfo === "function") {
-    return normalizeNativeProfile(await user.getSimpleInfo())
+  if (!profile.nickname) {
+    try {
+      const pickUser = bindMethod(bot, "pickUser") || bindMethod(client, "pickUser")
+      const basic = await pickUser?.(target)?.getSimpleInfo?.()
+      if (basic) supplement(normalizeNativeProfile(basic))
+    } catch (error) {
+      logger.debug(`[JiuLi-Plugin][QQ账号档案] 基本资料查询失败：${error?.message || error}`)
+    }
   }
-  return null
+  return profile
 }
 
 async function fetchStatus (bot, target) {
@@ -301,7 +312,8 @@ function profileParsers () {
   return {
     103: { key: "remark", parse: decodeText },
     20003: { key: "country", parse: decodeText },
-    20004: { key: "city", parse: decodeText },
+    20004: { key: "province", parse: decodeText },
+    20020: { key: "city", parse: decodeText },
     20009: { key: "sexCode", parse: value => toNumber(value) },
     20011: { key: "mail", parse: decodeText },
     20021: { key: "school", parse: decodeText },
@@ -312,7 +324,7 @@ function profileParsers () {
 function normalizeNativeProfile (profile) {
   return {
     nickname: profile.nickname || profile.nick,
-    level: profile.level || profile.qqLevel,
+    level: profile.level ?? profile.qqLevel,
     QID: profile.QID || profile.qid,
     signature: profile.signature || profile.personalSign,
     remark: profile.remark,
@@ -320,7 +332,9 @@ function normalizeNativeProfile (profile) {
     age: profile.age,
     birthday: profile.birthday,
     country: profile.country,
-    city: profile.city || profile.area,
+    province: profile.province,
+    city: profile.city,
+    area: profile.area,
     school: profile.school,
     mail: profile.mail || profile.email,
     regTimestamp: profile.regTimestamp ?? profile.registrationTime ?? profile.reg_time,
@@ -339,7 +353,8 @@ function normalizeFieldProfile (fields) {
     age: fields.get(20037),
     birthday: parseBirthday(fields.get(20031)),
     country: decodeText(fields.get(20003)),
-    city: decodeText(fields.get(20004)),
+    province: decodeText(fields.get(20004)),
+    city: decodeText(fields.get(20020)),
     school: decodeText(fields.get(20021)),
     mail: decodeText(fields.get(20011)),
     regTimestamp: fields.get(20026),
@@ -347,19 +362,17 @@ function normalizeFieldProfile (fields) {
   }
 }
 
-function collectProfileFields (value, result = new Map(), visited = new Set()) {
-  if (!value || typeof value !== "object" || value instanceof Uint8Array || visited.has(value)) {
-    return result
-  }
-  visited.add(value)
-  if (!Array.isArray(value)) {
-    const key = toNumber(value[1])
-    if (PROFILE_KEY_SET.has(key) && Object.prototype.hasOwnProperty.call(value, 2)) {
-      result.set(key, value[2])
-    }
-  }
-  for (const child of Object.values(value)) {
-    collectProfileFields(child, result, visited)
+function collectProfileFields (response, target) {
+  const result = new Map()
+  // ICQQ Proto 的数字字段可能在原型上。按 SDK 的资料分组读取，兼容单条和数组。
+  const profiles = [response?.[1]].flat()
+  const entry = profiles.find(item => Number(item?.[3]) === target)
+    ?? (profiles.length === 1 && profiles[0]?.[3] == null ? profiles[0] : null)
+  const props = entry?.[2]
+  const fields = Array.isArray(response) ? response : [props?.[1], props?.[2]].flat()
+  for (const field of fields) {
+    const key = Number(field?.[1])
+    if (PROFILE_KEY_SET.has(key) && field[2] != null) result.set(key, field[2])
   }
   return result
 }
@@ -450,15 +463,15 @@ function formatStatus (info) {
   return device ? `${status} · ${device}` : status
 }
 
-function getRelationship (bot, target, remark) {
+function getRelationship (bot, target, showRemark, remark) {
   const client = bot?.sdk || bot
   const friends = bot?.fl || client?.fl
   const isFriend = typeof friends?.has === "function" && friends.has(target)
   if (!isFriend) {
     return "非机器人好友"
   }
-  const friend = friends.get(target)
-  const friendRemark = cleanText(remark || friend?.remark || friend?.nickname)
+  if (!showRemark) return "机器人好友"
+  const friendRemark = cleanText(remark || friends.get(target)?.remark)
   return friendRemark ? `机器人好友（备注：${friendRemark}）` : "机器人好友"
 }
 
