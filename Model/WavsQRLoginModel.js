@@ -1,16 +1,13 @@
 import crypto from 'crypto';
 import QRCodeParser from './WavsQRParser.js';
-
-
-
-
+import { VerificationStore } from './VerificationStore.js';
 
 const parser = new QRCodeParser();
 const Getdistinct_id = (id) => (id || crypto.randomUUID()).toLowerCase();
-const verificationMap = new Map();
+const verificationMap = new VerificationStore();
 
 async function postForm(url, data, headers) {
-  const response = await fetch(url, { method: 'POST', headers, body: new URLSearchParams(data) });
+  const response = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(15000), headers, body: new URLSearchParams(data) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return { data: await response.json() };
 }
@@ -121,27 +118,9 @@ class WaveQRLogin {
    * @throws {Error} 当验证请求无效、已过期或超时时抛出错误
    */
   async Verification(storageKey, verifyCode) {
-    if (!verificationMap.has(storageKey)) throw new Error('你暂无验证码');
-    const parts = storageKey.split('_');
-    const timestamp = parseInt(parts[2]);
-    if (isNaN(timestamp)) {
-      verificationMap.delete(storageKey);
-      throw new Error('验证请求已超时，请重新尝试快捷登录');
-    }
-
-    const currentTime = Date.now();
-    if (currentTime - timestamp > 60000) {
-      verificationMap.delete(storageKey);
-      throw new Error('验证请求已超时，请重新尝试快捷登录');
-    }
-
-    try {
-      const handler = verificationMap.get(storageKey);
-      const result = await handler(verifyCode);
-      return result;
-    } finally {
-      verificationMap.delete(storageKey);
-    }
+    const handler = verificationMap.take(storageKey);
+    if (!handler) throw new Error('验证请求已结束或超时，请重新尝试快捷登录');
+    return handler(verifyCode);
   }
 
   /**
@@ -159,18 +138,6 @@ class WaveQRLogin {
     if (!qrData?.includes('#')) throw new Error('无效的二维码内容');
     const roleInfo = await this.requestRoleInfos(qrData);
     if (roleInfo.code !== 200) {
-      logger.warn(
-        JSON.stringify(
-          roleInfo,
-          (key, value) => {
-            if (typeof value === 'bigint') {
-              return value.toString() + 'n';
-            }
-            return value;
-          },
-          2
-        )
-      );
       throw new Error(roleInfo.msg || '二维码已过期...');
     }
     const loginResult = await this.sendScanLogin(qrData);
@@ -199,18 +166,6 @@ class WaveQRLogin {
         storageKey,
       };
     }
-    logger.warn(
-      JSON.stringify(
-        loginResult,
-        (key, value) => {
-          if (typeof value === 'bigint') {
-            return value.toString() + 'n';
-          }
-          return value;
-        },
-        2
-      )
-    );
     throw new Error(loginResult.msg || '登录失败：未知错误');
   }
 }

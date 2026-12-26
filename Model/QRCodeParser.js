@@ -1,18 +1,9 @@
 import { checkImageSize, downloadImage, MAX_IMAGE_SIZE } from "./ImageDownload.js"
 import fs from "node:fs/promises"
-import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import sharp from "sharp"
-import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader"
-
-const require = createRequire(import.meta.url)
-const wasmPath = require.resolve("zxing-wasm/reader/zxing_reader.wasm")
-prepareZXingModule({
-  overrides: {
-    wasmBinary: await fs.readFile(wasmPath)
-  }
-})
+import { readBarcodes } from "./LocalBarcode.js"
 
 const MAX_INPUT_PIXELS = 50 * 1024 * 1024
 const NORMALIZED_MAX_EDGE = 2400

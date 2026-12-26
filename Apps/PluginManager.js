@@ -6,6 +6,7 @@ import { fetchPluginIndex, repositoryUrl } from '../Model/PluginIndex.js'
 import { detectRepositoryAccess } from '../Model/RepositoryAccess.js'
 import { publicCloneProxy } from '../Model/CloneProxy.js'
 import { PAGE_SIZE, SEARCH_LIMIT, buildSearchPages, buildMarketPage, parseRepositorySearch, searchRepositories } from '../Model/PluginSearch.js'
+import { withRenderSlot } from '../Model/RenderSlot.js'
 import { localBackground } from '../Model/Background.js'
 import { loadInstalledPage, isProtectedDirectory } from '../Model/InstalledPlugins.js'
 import puppeteer from '../../../lib/puppeteer/puppeteer.js'
@@ -18,24 +19,15 @@ import { parse, stringify } from 'yaml'
 
 const htmlDir = fileURLToPath(new URL('../Resources/PluginSearch/', import.meta.url))
 
-// 宿主会保留渲染后的 HTML。并发截图各占一个文件，完成后下次复用。
-const activeRenders = new Set()
 async function renderPluginCard(name, data, background) {
-  let slot = 0
-  while (activeRenders.has(slot)) slot++
-  activeRenders.add(slot)
-  try {
-    const image = await puppeteer.screenshot(`JiuLi-Plugin/${name}`, {
-      ...data, tplFile: path.join(htmlDir, 'PluginSearch.html'), htmlDir,
-      background: background ?? await localBackground(),
-      saveId: `card-${slot}`, imgType: 'png', deviceScaleFactor: 2,
-      pageGotoParams: { waitUntil: 'load' }
-    })
-    if (!image) throw new Error('渲染服务未返回图片')
-    return image
-  } finally {
-    activeRenders.delete(slot)
-  }
+  const bg = background ?? await localBackground()
+  const image = await withRenderSlot(saveId => puppeteer.screenshot(`JiuLi-Plugin/${name}`, {
+    ...data, tplFile: path.join(htmlDir, 'PluginSearch.html'), htmlDir,
+    background: bg, saveId, imgType: 'png', deviceScaleFactor: 2,
+    pageGotoParams: { waitUntil: 'load' }
+  }))
+  if (!image) throw new Error('渲染服务未返回图片')
+  return image
 }
 
 const __filename = fileURLToPath(import.meta.url)

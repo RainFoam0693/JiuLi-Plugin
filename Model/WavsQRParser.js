@@ -2,7 +2,8 @@
  * Robust QR parser for compressed, low-contrast, inverted and slightly rotated images.
  * First tries the original image, then a small set of increasingly expensive variants.
  */
-import { readBarcodes } from 'zxing-wasm';
+import { readBarcodes } from './LocalBarcode.js';
+import { checkImageSize, downloadImage } from './ImageDownload.js';
 import { scanGrayBuffer } from '@undecaf/zbar-wasm';
 import sharp from 'sharp';
 import fs from 'node:fs/promises';
@@ -59,7 +60,7 @@ async function decode(image) {
 class QRCodeParser {
   async parse(input, imageUrl) {
     try {
-      const buffer = Buffer.isBuffer(input) ? input : await this.toBuffer(imageUrl, input);
+      const buffer = Buffer.isBuffer(input) ? checkImageSize(input) : await this.toBuffer(imageUrl, input);
       const originalMetadata = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
       const base = await sharp(buffer, { limitInputPixels: MAX_INPUT_PIXELS })
         .rotate()
@@ -155,19 +156,17 @@ class QRCodeParser {
   }
 
   async toBuffer(input, base64) {
-    if (Buffer.isBuffer(input)) return input;
+    if (Buffer.isBuffer(input)) return checkImageSize(input);
     const value = base64 || input;
     if (typeof value !== 'string' || !value) throw new Error('没有提供二维码图片');
     if (/^data:[^;]+;base64,/i.test(value)) {
-      return Buffer.from(value.replace(/^data:[^;]+;base64,/i, ''), 'base64');
+      return checkImageSize(Buffer.from(value.replace(/^data:[^;]+;base64,/i, ''), 'base64'));
     }
     if (/^https?:\/\//i.test(value)) {
-      const response = await fetch(value, { signal: AbortSignal.timeout(15000) });
-      if (!response.ok) throw new Error(`图片下载失败: HTTP ${response.status}`);
-      return Buffer.from(await response.arrayBuffer());
+      return (await downloadImage(value, { timeout: 15000 })).buffer;
     }
     try {
-      return await fs.readFile(path.resolve(value));
+      return checkImageSize(await fs.readFile(path.resolve(value)));
     } catch (error) {
       throw new Error(`读取图片失败: ${error.message}`);
     }

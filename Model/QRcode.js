@@ -1,4 +1,5 @@
 import QR from "qrcode"
+import { downloadImage } from "./ImageDownload.js"
 import sharp from 'sharp'
 
 class BApi {
@@ -11,9 +12,6 @@ class BApi {
      */
     async getloginqrcode(url, e) {
         try {
-            // --- 保持原有头像获取方案 ---
-            const avatarUrl = await e.bot.pickFriend(e.user_id).getAvatarUrl()
-            
             // 颜色生成逻辑
             function getRandomColor(baseColor = [255, 145, 164], variation = 8) {
                 const [baseR, baseG, baseB] = baseColor;
@@ -44,10 +42,8 @@ class BApi {
             // 2. 获取并处理头像
             let avatarBuffer;
             try {
-                const response = await fetch(avatarUrl);
-                if (!response.ok) throw new Error('Fetch failed');
-                const arrayBuffer = await response.arrayBuffer();
-                avatarBuffer = Buffer.from(arrayBuffer);
+                const avatarUrl = await e.bot.pickFriend(e.user_id).getAvatarUrl()
+                avatarBuffer = (await downloadImage(avatarUrl, { timeout: 5000 })).buffer
             } catch (error) {
                 logger.error('[QR] 无法获取用户头像，将使用纯白填充', error);
                 avatarBuffer = null;
