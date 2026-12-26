@@ -1,8 +1,9 @@
+import fs from "node:fs/promises"
+
 logger.info(logger.yellow("- 正在加载 JiuLi-Plugin"))
 
 if (Number(process.versions.node.split(".")[0]) < 18)
   throw Error(`Node.js ${process.version} < v18`)
-import fs from "node:fs/promises"
 
 global.segment ??= (await import("oicq")).segment
 
@@ -12,8 +13,10 @@ if (!Bot.makeForwardArray) {
 }
 
 Bot.sleep ??= (time, promise) => {
-  if (promise) return Promise.race([promise, Bot.sleep(time)])
-  return new Promise(resolve => setTimeout(resolve, time))
+  let timer
+  const delay = new Promise(resolve => { timer = setTimeout(resolve, time) })
+  if (!promise) return delay
+  return Promise.race([promise, delay]).finally(() => clearTimeout(timer))
 }
 
 Bot.download ??= (await import("../../lib/common/common.js")).default.downFile
@@ -48,7 +51,7 @@ if (!Bot.exec) {
   Bot.exec = (cmd, opts = {}) => new Promise(resolve => {
     const name = logger.cyan(Bot.String(cmd))
     logger[opts.quiet ? "debug" : "mark"]("[执行命令]", name)
-    opts.encoding ??= "buffer"
+    opts = { ...opts, encoding: opts.encoding ?? "buffer" }
     const callback = (error, stdout, stderr) => {
       const raw = { stdout, stderr }
       stdout = String(stdout).trim()
@@ -66,12 +69,14 @@ if (!Bot.exec) {
   })
 }
 
-Bot.fsStat ??= async path => { try {
-  return await fs.stat(path)
-} catch (err) {
-  logger.trace("获取", path, "状态错误", err)
-  return false
-}}
+Bot.fsStat ??= async path => {
+  try {
+    return await fs.stat(path)
+  } catch (error) {
+    logger.trace("获取", path, "状态错误", error)
+    return false
+  }
+}
 
 Bot.glob ??= async (path, opts = {}) => {
   if (!opts.force && await Bot.fsStat(path))
@@ -87,22 +92,27 @@ Bot.glob ??= async (path, opts = {}) => {
   return array
 }
 
-const files = (await fs.readdir(new URL("./Apps/", import.meta.url)))
-  .filter(file => file.endsWith(".js"))
+const directory = new URL("./Apps/", import.meta.url)
+const files = (await fs.readdir(directory, { withFileTypes: true }))
+  .filter(entry => (entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".js"))
+  .map(entry => entry.name)
+  .sort()
 
-const ret = await Promise.allSettled(
-  files.map(i => import(`./Apps/${i}`))
-)
+const results = await Promise.allSettled(files.map(async file => {
+  const name = file.slice(0, -3)
+  const module = await import(new URL(encodeURIComponent(file), directory))
+  if (typeof module[name] !== "function") throw new Error(`${file} 缺少同名应用类 ${name}`)
+  return [name, module[name]]
+}))
 
-export const apps = {}
-for (const i in files) {
-  const name = files[i].replace(".js", "")
-  if (ret[i].status != "fulfilled") {
-    logger.error(`载入插件错误：${logger.red(name)}`)
-    logger.error(ret[i].reason)
-    continue
-  }
-  apps[name] = ret[i].value[name]
+const loaded = []
+for (const [index, result] of results.entries()) {
+  if (result.status === "fulfilled") loaded.push(result.value)
+  else logger.error(`[JiuLi-Plugin] 载入应用失败：${files[index]}`, result.reason)
 }
 
-logger.info(logger.green(" JiuLi-Plugin- 无后门 加载完成"))
+export const apps = Object.fromEntries(loaded)
+const failed = files.length - loaded.length
+const summary = `JiuLi-Plugin 加载完成：${loaded.length}/${files.length} 个应用`
+if (failed) logger.warn(`${summary}，${failed} 个失败，请检查上方错误`)
+else logger.info(logger.green(summary))

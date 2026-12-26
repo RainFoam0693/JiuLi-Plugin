@@ -2,6 +2,9 @@
   "name": "JiuLi-Plugin",
   "version": "3.0.2",
   "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
   "author": "RainFoam0693",
   "dependencies": {
     "@undecaf/zbar-wasm": "0.11.0",
