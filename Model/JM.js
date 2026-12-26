@@ -25,37 +25,45 @@ const defaults = {
 function readYaml(file) {
   if (!fs.existsSync(file)) return {}
   const value = parse(fs.readFileSync(file, 'utf8'))
-  return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  if (value == null) return {}
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error(`${path.basename(file)} 配置格式错误`)
+  return value
 }
 
 export function readJmConfig() {
-  fs.mkdirSync(path.dirname(configPath), { recursive: true })
-  if (!fs.existsSync(configPath)) fs.writeFileSync(configPath, stringify(defaults), 'utf8')
+  if (!fs.existsSync(configPath)) {
+    fs.mkdirSync(path.dirname(configPath), { recursive: true })
+    fs.writeFileSync(configPath, stringify(defaults), 'utf8')
+  }
   const config = { ...defaults, ...readYaml(configPath) }
   const local = readYaml(jmLocalConfigPath)
   config.allowMaster = local.allowMaster ?? config.allowMaster
   config.users = [...new Set((Array.isArray(local.users) ? local.users : Array.isArray(config.users) ? config.users : []).map(String))]
   config.features = { ...defaults.features, ...(config.features || {}), ...(local.features || {}) }
-  config.cacheLimit = Math.max(1, Math.min(50, Number(config.cacheLimit) || defaults.cacheLimit))
+  config.cacheLimit = Math.max(1, Math.min(50, Math.trunc(Number(config.cacheLimit)) || defaults.cacheLimit))
   return config
 }
 
-export function isJmFeatureEnabled(feature) {
-  const config = readJmConfig()
-  return config.features?.[feature] !== false
-}
-
-export function canUseJm(e) {
+/** 每条指令只读取一次配置，白名单、开关与执行参数使用同一份设置。 */
+export function authorizedJmConfig(e) {
   try {
     const config = readJmConfig()
-    return (config.allowMaster === true && e?.isMaster === true) || config.users.includes(String(e?.user_id ?? ''))
+    if ((config.allowMaster === true && e?.isMaster === true) || config.users.includes(String(e?.user_id ?? ''))) {
+      return config
+    }
   } catch (error) {
     logger.error('[JM] 读取权限配置失败：', error)
-    return false
   }
+  return null
 }
 
-export async function ensureJmComicConfig() {
+let initializing
+export function ensureJmComicConfig() {
+  initializing ??= initializeConfig().finally(() => { initializing = undefined })
+  return initializing
+}
+
+async function initializeConfig() {
   await fs.promises.mkdir(jmDataDir, { recursive: true })
   try {
     await fs.promises.access(jmComicConfigPath)
@@ -66,14 +74,10 @@ export async function ensureJmComicConfig() {
       if (error.code !== 'ENOENT') throw error
     }
   }
-  let config
-  try {
-    config = readYaml(jmComicConfigPath)
-  } catch {
-    config = {}
-  }
+  // 配置损坏时保留原文件，让调用者记录错误。
+  const config = readYaml(jmComicConfigPath)
   if (!Object.keys(config).length) {
-    config = {
+    const initial = {
       log: true,
       client: { retry_times: 5 },
       download: {
@@ -83,7 +87,7 @@ export async function ensureJmComicConfig() {
       },
       dir_rule: { base_dir: jmDataDir, rule: 'Bd_Ptitle' },
     }
-    await fs.promises.writeFile(jmComicConfigPath, stringify(config), 'utf8')
+    await fs.promises.writeFile(jmComicConfigPath, stringify(initial), 'utf8')
   } else if (!config.dir_rule?.base_dir) {
     config.dir_rule ||= {}
     config.dir_rule.base_dir = jmDataDir
@@ -104,12 +108,12 @@ async function execute(command, args, options = {}) {
 }
 
 export async function runJmcomic(args, options = {}) {
-  const config = readJmConfig()
+  const config = options.config ?? readJmConfig()
   return execute(config.jmcomicCommand || 'jmcomic', args, options)
 }
 
 export async function runPython(scriptName, args = [], options = {}) {
-  const config = readJmConfig()
+  const config = options.config ?? readJmConfig()
   const scriptPath = path.join(jmPluginRoot, 'Python', scriptName)
   const configured = String(config.pythonCommand || '').trim()
   const candidates = configured
@@ -136,10 +140,29 @@ export async function runUtility(command, args, options = {}) {
 
 export { sendFile as sendJmFile } from './FileTransfer.js'
 
+export async function sendJmResults(e, results, title, nickname) {
+  const entries = []
+  for (let i = 0; i < results.length; i += 10) {
+    entries.push({
+      nickname: e.sender?.nickname || nickname,
+      user_id: e.user_id,
+      message: results.slice(i, i + 10).join('\n')
+    })
+  }
+  return sendJmForward(e, entries, `${title}\n\n${results.join('\n')}`)
+}
+
+// 兼容单独调用模型工具的旧插件。
+export function canUseJm(e) {
+  return Boolean(authorizedJmConfig(e))
+}
+
+export function isJmFeatureEnabled(feature) {
+  return readJmConfig().features[feature] !== false
+}
+
 export async function sendJmForward(e, entries, fallbackText) {
   const target = e?.isGroup ? e.group : e.friend
-  if (typeof target?.makeForwardMsg === 'function') {
-    return e.reply(await target.makeForwardMsg(entries))
-  }
-  return e.reply(fallbackText, true)
+  if (typeof target?.makeForwardMsg !== 'function') return e.reply(fallbackText, true)
+  return e.reply(await target.makeForwardMsg(entries))
 }
