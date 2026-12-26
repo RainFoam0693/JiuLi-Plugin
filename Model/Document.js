@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { createInterface } from "node:readline"
+import { withDownloadedFile } from "./FileTransfer.js"
 import File from "./file.js"
 
 export function parseSourceCommand(message) {
@@ -35,23 +36,13 @@ async function readText(file, range) {
   }
 }
 
-/** 保留宿主的下载和通配符选择能力。远程文件按请求隔离，读取后立即清理。 */
 export async function readDocument(plugin, target, range) {
-  let temporary
-  try {
-    let file, name
-    if (/^https?:\/\//i.test(target)) {
-      name = new URL(target).pathname
-      temporary = await fs.mkdtemp(path.join(os.tmpdir(), "jiuli-preview-"))
-      file = path.join(temporary, "document")
-      if (!await Bot.download(target, file)) throw new Error("文件下载错误")
-    } else {
-      file = target && await new File(plugin).choose(target)
-      if (!file) throw new Error("文件不存在")
-      name = file
-    }
-    return { text: await readText(file, range), suffix: path.extname(name).slice(1) }
-  } finally {
-    if (temporary) await fs.rm(temporary, { recursive: true, force: true })
+  if (/^https?:\/\//i.test(target)) {
+    const suffix = path.extname(new URL(target).pathname).slice(1)
+    const text = await withDownloadedFile(target, os.tmpdir(), file => readText(file, range))
+    return { text, suffix }
   }
+  const file = target && await new File(plugin).choose(target)
+  if (!file) throw new Error("文件不存在")
+  return { text: await readText(file, range), suffix: path.extname(file).slice(1) }
 }

@@ -134,12 +134,7 @@ export async function runUtility(command, args, options = {}) {
   return execute(command, args, options)
 }
 
-export async function sendJmFile(e, filePath) {
-  const target = e?.isGroup ? e.group : e.friend
-  if (typeof target?.sendFile === 'function') return target.sendFile(filePath)
-  if (e?.isGroup && typeof target?.fs?.upload === 'function') return target.fs.upload(filePath)
-  throw new Error(e?.isGroup ? '当前群适配器不支持发送文件' : '当前私聊适配器不支持发送文件')
-}
+export { sendFile as sendJmFile } from './FileTransfer.js'
 
 export async function sendJmForward(e, entries, fallbackText) {
   const target = e?.isGroup ? e.group : e.friend
