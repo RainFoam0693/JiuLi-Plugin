@@ -28,7 +28,7 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
   await fs.writeFile(path.join(root, "package.json"), '{"type":"module"}')
   await fs.writeFile(path.join(root, "lib", "puppeteer", "puppeteer.js"),
     "export default { screenshot: (...args) => globalThis.__jiuliTestScreenshot(...args) }")
-  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js", "Model/Background.js", "Model/ImageDownload.js", "Model/QQQuery.js"]) {
+  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js", "Model/Background.js", "Model/ImageDownload.js", "Model/QQQuery.js", "Model/RenderSlot.js"]) {
     await fs.copyFile(path.join(source, entry), path.join(fixture, entry))
   }
   await fs.writeFile(path.join(fixture, "Resources", "Code", "bg", "fallback.png"), "local")
@@ -52,6 +52,20 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
     const image = { type: "image", file: "test.png" }
     globalThis.__jiuliTestScreenshot = async () => image
     assert.deepEqual(await invoke(), [image])
+  })
+  await t.test("群聊与主人私聊同时查同一账号时，截图文件和备注各自独立", async () => {
+    const friendBot = { ...bot, fl: new Map([[12345678, { remark: "私人备注" }]]) }
+    const files = new Map()
+    globalThis.__jiuliTestScreenshot = async (_, data) => {
+      files.set(data.saveId, data.relationship)
+      await new Promise(resolve => setImmediate(resolve))
+      return files.get(data.saveId)
+    }
+    const [group, owner] = await Promise.all([false, true].map(isPrivate =>
+      invoke({ bot: friendBot, isPrivate, isMaster: true })))
+    assert.equal(files.size, 2)
+    assert.deepEqual(group, ["机器人好友"])
+    assert.match(owner[0], /私人备注/)
   })
   await t.test("图片和文字仅在主人私聊时显示好友备注", async () => {
     const friendBot = { ...bot, fl: new Map([[12345678, { remark: "私人备注" }]]) }

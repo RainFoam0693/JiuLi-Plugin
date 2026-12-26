@@ -3,6 +3,7 @@ import { AnsiUp } from "ansi_up"
 import { getBgData } from "./Background.js"
 import { codeCardData } from "./CardData.js"
 import { getBaiduLatency } from "./latency.js"
+import { withRenderSlot } from "./RenderSlot.js"
 
 export function ansiHtml(text) {
   // AnsiUp 会记住没有结束的颜色和样式，不能在不同消息之间共享实例。
@@ -24,9 +25,9 @@ export async function renderCodeOutput(renderer, command, output, options = {}) 
       bgAvailable: Boolean(background)
     }
     if (options.scale) data.deviceScaleFactor = options.scale
-    const image = options.multiPage
-      ? await renderer.screenshots("Code", { ...data, multiPageHeight: 20000 })
-      : await renderer.screenshot("Code", data)
+    const image = await withRenderSlot(saveId => options.multiPage
+      ? renderer.screenshots("Code", { ...data, saveId, multiPageHeight: 20000 })
+      : renderer.screenshot("Code", { ...data, saveId }))
     if (Array.isArray(image) ? image.length : image) return image
   } catch (error) {
     logger.warn(`[JiuLi-Plugin] 输出截图失败：${error.message}`)

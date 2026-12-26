@@ -1,4 +1,5 @@
 import { getBgData } from "../Model/Background.js"
+import { withRenderSlot } from "../Model/RenderSlot.js"
 import { frameworkInfo } from "../Model/CardData.js"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -57,17 +58,18 @@ export class QQRegistrationTime extends plugin {
       const [bgData, baiduLatency] = await Promise.all([bgPromise, latencyPromise])
 
       try {
-        const image = await puppeteer.screenshot("QQRegistrationTime", {
+        const image = await withRenderSlot(saveId => puppeteer.screenshot("QQRegistrationTime", {
           tplFile,
           htmlDir,
           ...data,
+          saveId,
           iconBase,
           bgData,
           baidu_latency: baiduLatency,
           ...frameworkInfo(),
           deviceScaleFactor: 3,
           pageGotoParams: { waitUntil: "networkidle2" }
-        })
+        }))
         if (!image) throw new Error("截图未返回图片")
         if (await e.reply(image, true) === false) throw new Error("图片发送失败")
       } catch (renderError) {

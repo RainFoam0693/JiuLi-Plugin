@@ -1,13 +1,14 @@
-// 宿主将 HTML 写入 saveId 对应的文件。并发时隔离，完成后复用文件名。
-const active = new Set()
+// 宿主按 saveId 写 HTML。最多同时打开三个截图页，后续任务按到达顺序复用文件。
+const available = [2, 1, 0]
+const waiting = []
 
 export async function withRenderSlot(render) {
-  let slot = 0
-  while (active.has(slot)) slot++
-  active.add(slot)
+  const slot = available.pop() ?? await new Promise(resolve => waiting.push(resolve))
   try {
     return await render(`card-${slot}`)
   } finally {
-    active.delete(slot)
+    const next = waiting.shift()
+    if (next) next(slot)
+    else available.push(slot)
   }
 }

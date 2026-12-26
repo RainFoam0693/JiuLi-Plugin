@@ -1,4 +1,5 @@
 import { getBgData } from "../Model/Background.js"
+import { withRenderSlot } from "../Model/RenderSlot.js"
 import { cardTemplate } from "../Model/CardData.js"
 import { readDocument } from "../Model/Document.js"
 import { getBaiduLatency } from "../Model/latency.js"
@@ -27,10 +28,10 @@ export class Markdown extends plugin {
       const { renderMarkdown } = await import("../Model/DocumentHighlight.js")
       const Markdown = renderMarkdown(text)
       const [background, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
-      const img = await puppeteer.screenshot("Markdown", {
-        ...cardTemplate("Markdown"), Markdown, background, baidu_latency: baiduLatency,
+      const img = await withRenderSlot(saveId => puppeteer.screenshot("Markdown", {
+        ...cardTemplate("Markdown"), saveId, Markdown, background, baidu_latency: baiduLatency,
         pageGotoParams: { waitUntil: "networkidle2" }
-      })
+      }))
       return this.reply(img || "生成图片失败，请检查渲染服务", true)
     } catch (error) {
       logger.error("[JiuLi-Plugin][Markdown] 预览失败", error)

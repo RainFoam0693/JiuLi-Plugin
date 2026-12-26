@@ -17,6 +17,7 @@ test("命令输出保留多页参数，渲染失败或空图片时回退干净�
   const renderer = {
     screenshots(name, options) {
       assert.equal(name, "Code")
+      assert.match(options.saveId, /^card-\d+$/)
       assert.equal(options.multiPageHeight, 20000)
       assert.equal(options.deviceScaleFactor, 3)
       assert.equal(options.baidu_latency, "12 ms")

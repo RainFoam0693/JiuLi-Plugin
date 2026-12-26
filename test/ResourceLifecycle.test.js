@@ -44,6 +44,27 @@ test("并发截图的 HTML 文件名不重复，渲染失败后可复用", async
   assert.equal(await withRenderSlot(slot => slot), id)
 })
 
+test("大量卡片最多同时渲染三张，队列按顺序接替并从异常中恢复", async () => {
+  const active = new Set(), order = []
+  let peak = 0
+  const jobs = Array.from({ length: 15 }, (_, i) => withRenderSlot(async id => {
+    assert.equal(active.has(id), false)
+    active.add(id)
+    peak = Math.max(peak, active.size)
+    order.push(i)
+    await new Promise(resolve => setImmediate(resolve))
+    active.delete(id)
+    if (i === 2) throw new Error("截图失败")
+    return i
+  }))
+  const result = await Promise.allSettled(jobs)
+  assert.equal(peak, 3)
+  assert.deepEqual(order, jobs.map((_, i) => i))
+  assert.equal(result[2].reason.message, "截图失败")
+  assert.equal(result.filter(job => job.status === "fulfilled").length, 14)
+  assert.equal(active.size, 0)
+})
+
 test("扫码模块直接从本地 WASM 解码，头像不可用时仍能生成图片", async t => {
   const original = { fetch: globalThis.fetch, logger: globalThis.logger }
   t.after(() => Object.assign(globalThis, original))
