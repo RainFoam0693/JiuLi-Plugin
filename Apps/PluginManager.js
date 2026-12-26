@@ -1,7 +1,5 @@
 import plugin from '../../../lib/plugins/plugin.js'
-import { createRequire } from 'module'
-const require = createRequire(import.meta.url)
-const { execFile } = require('child_process')
+import { execFile } from 'node:child_process'
 import { fetchPluginIndex, repositoryUrl } from '../Model/PluginIndex.js'
 import { detectRepositoryAccess } from '../Model/RepositoryAccess.js'
 import { publicCloneProxy } from '../Model/CloneProxy.js'
@@ -1074,8 +1072,7 @@ export class PluginManager extends plugin {
    */
   async runCommand(command, args, options = {}) {
     return new Promise((resolve) => {
-      const timeout = options.timeout || CONFIG.gitTimeout
-      let timedOut = false
+      const timeout = Number(options.timeout ?? CONFIG.gitTimeout)
 
       const macPaths = process.platform === 'darwin'
         ? [process.env.PNPM_HOME, '/opt/homebrew/bin', '/usr/local/bin']
@@ -1085,22 +1082,14 @@ export class PluginManager extends plugin {
         ...options.env,
         PATH: [...macPaths, process.env.PATH].filter(Boolean).join(path.delimiter)
       }
-      const { timeout: _timeout, env: _env, ...execOptions } = options
-
-      const child = execFile(command, args, { windowsHide: true, ...execOptions, env }, (error, stdout, stderr) => {
-        if (timedOut) return
+      // execFile 自行清理超时计时器。程序不存在时只触发 error 和 close，不一定有 exit。
+      const settings = { windowsHide: true, ...options, env, timeout, killSignal: 'SIGKILL' }
+      execFile(command, args, settings, (error, stdout, stderr) => {
+        if (error?.killed && error.signal === 'SIGKILL') {
+          return resolve({ error: new Error(`命令执行超时 (${timeout}ms)`), stdout: '', stderr: '' })
+        }
         resolve({ error, stdout, stderr })
       })
-
-      if (timeout) {
-        const timer = setTimeout(() => {
-          timedOut = true
-          child.kill('SIGKILL')
-          resolve({ error: new Error(`命令执行超时 (${timeout}ms)`), stdout: '', stderr: '' })
-        }, timeout)
-
-        child.on('exit', () => clearTimeout(timer))
-      }
     })
   }
 }

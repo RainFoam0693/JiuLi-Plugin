@@ -69,6 +69,17 @@ test("独立加载全部应用，校验规则与处理函数，并隔离异常�
   assert.equal(await system.SystemBench(), false)
   assert.equal(system.rule.find(rule => rule.fnc === "SystemBench").permission, "master")
 
+  await t.test("安装器区分缺少程序、超时和成功退出", async () => {
+    const manager = new apps.PluginManager()
+    const missing = await manager.runCommand(path.join(root, "missing-program"), [])
+    assert.equal(missing.error.code, "ENOENT")
+    const slow = await manager.runCommand(process.execPath, ["-e", "setTimeout(() => {}, 2000)"], { timeout: 50 })
+    assert.match(slow.error.message, /超时.*50ms/)
+    const normal = await manager.runCommand(process.execPath, ["--version"])
+    assert.equal(normal.error, null)
+    assert.equal(normal.stdout.trim(), process.version)
+  })
+
   await fs.writeFile(path.join(fixture, "Apps", "Wrong.js"), "export const Other = true")
   await fs.writeFile(path.join(fixture, "Apps", "Broken.js"), "throw new Error('load failure')")
   const retry = await import(url.href + "?reload")
