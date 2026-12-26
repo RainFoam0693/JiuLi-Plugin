@@ -634,8 +634,7 @@ export class PluginManager extends plugin {
         await this.sendManagerEntries(e, entries)
         return replyWithInstallerButtons(e, `插件市场 · 第 ${page}/${total} 页`, listButtons(e, page, total))
       }
-      const installs = searchButtons(e, data, pluginsList, '').slice(0, Math.ceil(data.plugins.length / 2))
-      return replyWithInstallerButtons(e, image, [...installs, ...listButtons(e, page, total)])
+      return replyWithInstallerButtons(e, image, searchButtons(e, data, pluginsList, ''))
 
     } catch (error) {
       logger.error(`[插件管理器] 获取插件列表失败: ${error.message}`)

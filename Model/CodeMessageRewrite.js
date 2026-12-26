@@ -1,20 +1,8 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import { parse } from 'yaml'
+import { getOfficialRoute } from './OfficialRoute.js'
 
 /** 官发路由不依赖按钮开关；Markdown 被过滤时维持原输出。 */
 export function officialRoute(e, bridge) {
-  const adapter = e.bot?.adapter?.name || e.adapter_name
-  if (adapter === 'QQBot') return true
-  if (!['ICQQ', 'OneBotv11', 'tanebi', 'Secluded'].includes(adapter) || !e.group_id) return false
-  try {
-    const config = bridge?.config || parse(fs.readFileSync(path.join(process.cwd(), 'plugins/Bili-Plugin/config/config.yaml'), 'utf8'))
-    if (config.skipMsgType?.includes('markdown')) return false
-    const self = String(config.QQBotid)
-    if ((bridge?.bots || globalThis.Bot)?.[self]?.adapter?.name !== 'QQBot') return false
-    const bindings = bridge?.bindings || JSON.parse(fs.readFileSync(path.join(process.cwd(), 'data/野兽官发/groupBindings.json'), 'utf8'))
-    return Object.entries(bindings).some(([key, value]) => key.startsWith(`${self}:`) && String(value) === String(e.group_id))
-  } catch { return false }
+  return Boolean(getOfficialRoute(e, 'markdown', bridge))
 }
 
 function textNodes(value, depth = 0) {
@@ -59,15 +47,15 @@ export function rewriteCodeMessage(message) {
 
 // Bot 在 Yunzai 中可能是会把未知属性转发给账号的 Proxy；
 // 不要用 Symbol 属性访问它，否则不同平台/系统下都会触发隐式字符串转换。
-//这个RainFoam0693的代码太嘿壳了
-const botStates = globalThis[Symbol.for('JiuLi-Plugin.code-message-rewrite.states')] ??= new WeakMap() 
+const botStates = globalThis[Symbol.for('JiuLi-Plugin.code-message-rewrite.states')] ??= new WeakMap()
 const PATCHED = Symbol.for('JiuLi-Plugin.code-message-rewrite.patched')
 /** 在适配器发送前处理 node，避免合并转发先被协议编码为 XML。 */
 export function installCodeRewrite(bot = globalThis.Bot) {
   if (!bot || (typeof bot !== 'object' && typeof bot !== 'function')) return
   let state = botStates.get(bot)
+  if (state?.rewrite === rewriteCodeMessage && state.timer) return
   if (!state) {
-    state = { wrappers: new WeakSet() }
+    state = {}
     botStates.set(bot, state)
   }
   state.rewrite = rewriteCodeMessage
@@ -79,15 +67,10 @@ export function installCodeRewrite(bot = globalThis.Bot) {
       if (adapter.name !== 'QQBot' || typeof adapter.sendMsg !== 'function' || adapter.sendMsg[PATCHED]) continue
       const original = adapter.sendMsg
       const wrapped = function (...args) {
-        const [data, pick, message] = args
-        const event = typeof data === 'object' && data !== null
-          ? { ...data, bot: { adapter } }
-          : { self_id: data, group_id: pick?.group_id, bot: { adapter } }
-        const converted = state.rewrite(message)
-        if (converted && state.route(event)) args[2] = converted
+        const converted = state.rewrite(args[2])
+        if (converted && adapter.name === 'QQBot') args[2] = converted
         return Reflect.apply(original, this, args)
       }
-      state.wrappers.add(wrapped)
       wrapped[PATCHED] = true
       adapter.sendMsg = wrapped
     }
