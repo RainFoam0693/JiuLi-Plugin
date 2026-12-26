@@ -27,7 +27,7 @@
 | **QQ 档案** — 查询注册时间和公开资料 | **代码高亮** — 查看文件、URL 与指定行段 | **远程命令** — Shell / JavaScript 执行 |
 | **系统信息** — 状态查看与系统测试 | **消息表达式** — 单条、多条与转发消息 | **文件管理** — 查看、上传与下载 |
 
-QQ 账号档案需要 **ICQQ** 适配器；图片日志专为 **[JiuLi](https://github.com/HL-z7/JiuLi)** 的日志目录与浏览器接口适配。
+QQ 账号档案支持 **ICQQ** 和提供用户资料接口的 **NapCat / OneBot**。图片日志适配 **[JiuLi](https://github.com/HL-z7/JiuLi)** 的日志目录与浏览器接口。
 
 ## 快速开始
 
@@ -36,8 +36,8 @@ QQ 账号档案需要 **ICQQ** 适配器；图片日志专为 **[JiuLi](https://
 | 项目 | 要求 |
 | :--- | :--- |
 | 机器人 | 已正常运行的 JiuLi / Yunzai |
-| Node.js | 18 及以上 |
-| 包管理器 | pnpm |
+| Node.js | 需满足 sharp 的版本要求，Node 18 需 18.17 及以上，Node 20 需 20.3 及以上，也可使用 Node 21 及以上 |
+| 安装工具 | Git 和 pnpm |
 | 图片渲染 | 宿主 Puppeteer 服务可用 |
 
 ### 02 / 安装插件
@@ -65,9 +65,22 @@ pnpm install
 
 ### 03 / 重启并使用
 
-重启机器人，确认后台出现 `JiuLi-Plugin` 加载完成提示。常规功能无需单独配置文件，主人权限沿用宿主设置；插件安装器的配置见下文。
+重启机器人，检查后台的 `JiuLi-Plugin 加载完成` 提示。比如 `17/17 个应用` 表示全部加载成功。如果有模块失败，查看上方对应文件名和错误信息。主人权限沿用宿主设置，插件安装器的配置见下文。
 
 发送 `二维码你好`，即可体验二维码生成。
+
+<details>
+<summary><b>运行自动化测试（可选）</b></summary>
+
+安装依赖后，在机器人根目录执行以下命令。测试会使用临时目录、本机 HTTP 服务和临时 Git 仓库，无需登录 QQ 或启动机器人。
+
+```bash
+pnpm --dir plugins/JiuLi-Plugin test
+```
+
+如果当前目录就是插件仓库，直接运行 `pnpm test`。
+
+</details>
 
 <details>
 <summary><b>更新插件 / 从旧目录迁移</b></summary>
@@ -109,11 +122,13 @@ git -C plugins/JiuLi-Plugin remote set-url origin https://gitcode.com/RainFoam06
 | :--- | :--- | :--- |
 | 生成二维码 | `二维码你好` | 生成文字对应的二维码 |
 | 识别二维码 | `识别二维码` / `解析二维码` | 随指令发图、回复图片，或按提示补发图片；本地解码 |
-| QQ 账号档案 | `#QQ注册时间12345678` | 支持 @目标；不指定目标时查询自己；仅 ICQQ |
+| QQ 账号档案 | `#QQ注册时间12345678` | 支持 @目标，省略目标时查询自己 |
+| 个人名片 | `搜Q12345678` | 需要 QQ 适配器支持名片查询 |
+| 群名片 | `搜群12345678` | 使用 ICQQ 以外的适配器时仅主人可用 |
 | 系统状态 | `系统信息` / `系统信息图片` | 查看系统信息，依赖宿主工具 |
 | 系统测试 | `系统测试` | 仅主人可用，会下载并运行外部测试脚本 |
 
-QQ 档案以协议返回的公开资料为准；图片渲染失败时会回退为文本。
+QQ 档案以协议返回的公开资料为准。只有主人私聊机器人时才会显示好友备注。图片生成失败时会改发文字资料。
 
 ### 文档与代码 · 主人权限
 
@@ -122,6 +137,8 @@ QQ 档案以协议返回的公开资料为准；图片渲染失败时会回退�
 | Markdown 渲染 | `md路径或URL` | 将文档输出为图片 |
 | 代码高亮 | `sc路径或URL` | 渲染代码内容 |
 | 代码行段 | `sc10~30路径或URL` | 查看指定行段 |
+
+Markdown 代码块和源码都使用本地语法高亮。查看大文件时可以发送 `sc10~30 plugins/JiuLi-Plugin/index.js`，查看第 10 行到第 30 行。预览远程文件时仍需下载文件。
 
 ### 远程管理 · 主人权限
 
@@ -217,7 +234,9 @@ python -c "from jmcomic import JmOption; print('jmcomic OK')"
 
 ## 插件安装器
 
-读取三个API接口：功能插件 `https://git.yzai.top/api.php?action=function_plugins`、游戏插件 `https://git.yzai.top/api.php?action=game_plugins`、文游插件 `https://git.yzai.top/api.php?action=word_game_plugins`，转换成统一字段后展示与安装。索引缓存 10 分钟；刷新失败时使用上次缓存，没有缓存则直接提示读取失败。要换接口请修改 `Model/PluginApi.js` 顶部 `PLUGIN_SOURCES` 的地址即可。
+插件市场从 [功能插件](https://git.yzai.top/api.php?action=function_plugins)、[游戏插件](https://git.yzai.top/api.php?action=game_plugins)、[文游插件](https://git.yzai.top/api.php?action=word_game_plugins) 三个接口读取索引。完整索引缓存 10 分钟。如果某个分类暂时不可用，会保留该分类上次成功获取的内容，1 分钟后再次查询时重试。全部接口都失败且没有缓存时会给出提示。接口地址位于 [Model/PluginApi.js](Model/PluginApi.js) 的 `PLUGIN_SOURCES`。
+
+查看已安装插件时，只读取当前页的本地资料，最多等待远程索引 1.5 秒。列表、切换分支和卸载操作会跳过受保护的插件、隐藏目录以及 `config`、`logs`、`data`、`temp`、`node_modules`。
 
 | 指令 | 用途 |
 | :--- | :--- |
@@ -236,7 +255,9 @@ python -c "from jmcomic import JmOption; print('jmcomic OK')"
 
 在锅巴面板中打开 **JiuLi-Plugin**，可分别配置 GitHub、GitCode、Gitee 的用户名与个人访问令牌。密钥留空保留原值，开启清除开关后保存可删除；已有密钥不回显。可切换 HTTPS / SSH 克隆方式，默认 HTTPS。保存后下次新安装生效：HTTPS 使用这里的用户名与令牌，SSH 使用机器人运行账号的本机 SSH 密钥；已有仓库的远端地址不变。
 
-锅巴的“扩展页面 → 插件仓库”会置顶显示机器人仓库（名称读取根目录 `package.json` 的 `name`，文件变化时自动刷新），并列出本地 Git 插件，自动刷新并监听各仓库的 `.git` 配置变化，可单独一键切换 `origin` 的 HTTPS / SSH 协议；保留原平台、仓库、分支及本地改动。仅支持 GitHub、GitCode、Gitee 的标准单地址配置，地址中的凭据不会显示在列表中。
+锅巴的“扩展页面 → 插件仓库”会置顶显示机器人仓库，名称取自根目录 `package.json` 的 `name` 字段。页面可见时每 3 秒检查一次，只重新读取有变化的仓库。点击刷新可重新检查所有仓库。
+
+仓库面板支持单独切换 `origin` 的 HTTPS / SSH 协议，保留原平台、仓库、分支及本地改动。仅支持 GitHub、GitCode、Gitee 的标准单地址配置，地址中的凭据不会显示在列表中。
 
 ## 兑换码消息改写
 
@@ -256,7 +277,7 @@ python -c "from jmcomic import JmOption; print('jmcomic OK')"
 | 包含“登录”的最近 50 行记录 | `#图片日志50登录` |
 | 包含“超时”的错误信息 | `#错误图片日志超时` |
 
-仅主人可用。默认 **100 行**，上限 **1000 行**；先按关键词筛选，再取最近的记录。
+仅主人可用。默认 **100 行**，上限 **1000 行**。从文件末尾向前查找，找到足够多的匹配记录后停止读取，按原有时间顺序展示。
 
 <details>
 <summary><b>日志来源与旧脚本迁移</b></summary>
@@ -289,7 +310,7 @@ python -c "from jmcomic import JmOption; print('jmcomic OK')"
 <details>
 <summary><b>QQ 档案查询不可用</b></summary>
 
-确认使用 ICQQ 适配器，检查目标 QQ 号和后台接口返回。公开资料缺失时，以协议实际返回为准。
+先确认目标 QQ 号正确。使用 ICQQ 时检查资料接口，使用 NapCat / OneBot 时检查 `get_stranger_info` 是否可用。若只能看到部分资料，请检查适配器实际返回了哪些字段。
 
 </details>
 
