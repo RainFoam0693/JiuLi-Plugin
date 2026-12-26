@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
@@ -44,8 +43,44 @@ export function remoteDetails(raw) {
 }
 const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex')
 
+// 缓存仅用于列表展示。执行修改前仍会重新读取仓库并校验版本。
+const CACHE_TTL = 60000
+async function fingerprint(dir, config) {
+  const [folder, git, file] = await Promise.all([
+    fsp.lstat(dir), fsp.lstat(path.join(dir, '.git')), fsp.stat(config)
+  ])
+  if (!folder.isDirectory() || git.isSymbolicLink()) throw new Error('不支持链接目录')
+  return [folder.ino, git.ino, git.isFile() ? git.ctimeMs : 0, file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')
+}
+
+function describeRepository(entry, state) {
+  const remote = state.urls.length === 1 ? remoteDetails(state.urls[0]) : null
+  const push = state.pushes.length === 1 ? remoteDetails(state.pushes[0]) : null
+  const supported = Boolean(remote && state.pushes.length <= 1 && (!state.pushes.length || push))
+  return {
+    ...entry, displayName: entry.displayName || entry.name,
+    repository: remote ? `${remote.host}/${remote.repository}` : '无 origin 或不支持的远端',
+    protocol: remote?.protocol || '',
+    proxyEnabled: remote?.proxyEnabled === true,
+    authEnabled: Boolean(remote?.protocol === 'https' && !remote.proxyEnabled &&
+      state.authOrigin === protocolUrl(remote.source, 'https') && state.authHeaders.some(value => /^Authorization:/i.test(value))),
+    pushProtocol: push?.protocol || remote?.protocol || '',
+    supported, version: digest(state)
+  }
+}
+
 export class PluginRepositories {
-  constructor(root, hostRoot = null, options = {}) { this.configFile = options.configFile || fileURLToPath(new URL('../config/PluginManager.yaml', import.meta.url)); this.detectAccess = options.detectAccess || detectRepositoryAccess; this.root = path.resolve(root); this.hostRoot = hostRoot ? path.resolve(hostRoot) : null; this.locks = new Set(); this.watchers = new Map(); this.revision = 0 }
+  constructor(root, hostRoot = null, options = {}) {
+    this.configFile = options.configFile || fileURLToPath(new URL('../config/PluginManager.yaml', import.meta.url))
+    this.detectAccess = options.detectAccess || detectRepositoryAccess
+    this.root = path.resolve(root)
+    this.hostRoot = hostRoot ? path.resolve(hostRoot) : null
+    this.locks = new Set()
+    this.cache = new Map()
+    this.revision = 0
+    this.pending = null
+  }
+
   async git(dir, args) {
     const result = await execute('git', ['-C', dir, ...args], { timeout: 5000, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
     return result.stdout.trim()
@@ -73,14 +108,40 @@ export class PluginRepositories {
     const authHeaders = authOrigin ? await get(`http.${authOrigin}.extraHeader`) : []
     return { urls, pushes, authOrigin, authHeaders }
   }
-  async list() {
+  async record(entry, force) {
+    const dir = entry.kind === 'core' ? this.hostRoot : path.join(this.root, entry.name)
+    const cached = this.cache.get(dir)
+    if (!force && cached?.expires > Date.now() && cached.record.displayName === (entry.displayName || entry.name)) {
+      const current = await fingerprint(dir, cached.config).catch(() => null)
+      if (current === cached.signature) return { ...cached.record }
+    }
+    await this.directory(entry.name, entry.kind)
+    const config = path.resolve(dir, await this.git(dir, ['rev-parse', '--git-path', 'config']))
+    const signature = await fingerprint(dir, config)
+    const record = describeRepository(entry, await this.origins(dir))
+    // 只保留与前端相同的展示字段，不缓存原始 Git 配置。
+    this.cache.set(dir, { config, signature, record, expires: Date.now() + CACHE_TTL })
+    return { ...record }
+  }
+
+  list({ force = false } = {}) {
+    if (this.pending) {
+      if (!force || this.forced) return this.pending
+      return this.pending.then(() => this.list({ force: true }))
+    }
+    this.forced = force
+    this.pending = this.scan(force).finally(() => { this.pending = null })
+    return this.pending
+  }
+
+  async scan(force) {
     const entries = await fsp.readdir(this.root, { withFileTypes: true })
-    const records = []
-    const paths = new Set([this.root, this.configFile])
-    const candidates = entries.filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.')).sort((a,b) => a.name.localeCompare(b.name)).map(entry => ({ name: entry.name, kind: 'plugin' }))
+    const candidates = entries
+      .filter(entry => entry.isDirectory() && !entry.isSymbolicLink() && !entry.name.startsWith('.'))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(entry => ({ name: entry.name, kind: 'plugin' }))
     if (this.hostRoot) {
       const manifest = path.join(this.hostRoot, 'package.json')
-      paths.add(manifest)
       let displayName = path.basename(this.hostRoot)
       try {
         const metadata = JSON.parse(await fsp.readFile(manifest, 'utf8'))
@@ -88,26 +149,22 @@ export class PluginRepositories {
       } catch { /* 清单缺失或正在写入时使用目录名称。 */ }
       candidates.unshift({ name: '__core__', displayName, kind: 'core' })
     }
-    for (const entry of candidates) {
-      try {
-        const dir = await this.directory(entry.name, entry.kind)
-        const state = await this.origins(dir)
-        const remote = state.urls.length === 1 ? remoteDetails(state.urls[0]) : null
-        const push = state.pushes.length === 1 ? remoteDetails(state.pushes[0]) : null
-        const supported = Boolean(remote && state.pushes.length <= 1 && (!state.pushes.length || push))
-        records.push({ name: entry.name, displayName: entry.displayName || entry.name, kind: entry.kind, repository: remote ? `${remote.host}/${remote.repository}` : '无 origin 或不支持的远端', protocol: remote?.protocol || '', proxyEnabled: remote?.proxyEnabled === true, authEnabled: Boolean(remote?.protocol === 'https' && !remote.proxyEnabled && state.authOrigin === protocolUrl(remote.source, 'https') && state.authHeaders.some(value => /^Authorization:/i.test(value))), pushProtocol: push?.protocol || remote?.protocol || '', supported, version: digest(state) })
-        const config = await this.git(dir, ['rev-parse', '--git-path', 'config'])
-        paths.add(path.resolve(dir, config)); paths.add(path.join(dir, '.git'))
-      } catch { /* 不是 Git 插件的目录不列入仓库列表。 */ }
+    const records = []
+    // 首次打开最多同时检查四个仓库，按原目录顺序返回。
+    for (let i = 0; i < candidates.length; i += 4) {
+      const batch = await Promise.allSettled(candidates.slice(i, i + 4).map(entry => this.record(entry, force)))
+      for (const result of batch) {
+        if (result.status === 'fulfilled') records.push(result.value)
+      }
     }
-    for (const file of paths) if (!this.watchers.has(file)) {
-      const listener = () => { this.revision++ }
-      fs.watchFile(file, { persistent: false, interval: 2000 }, listener)
-      this.watchers.set(file, listener)
-    }
-    for (const [file, listener] of this.watchers) if (!paths.has(file)) { fs.unwatchFile(file, listener); this.watchers.delete(file) }
+    const active = new Set(records.map(entry => entry.kind === 'core' ? this.hostRoot : path.join(this.root, entry.name)))
+    for (const dir of this.cache.keys()) if (!active.has(dir)) this.cache.delete(dir)
+    const snapshot = digest(records)
+    if (this.snapshot && snapshot !== this.snapshot) this.revision++
+    this.snapshot = snapshot
     return { revision: this.revision, plugins: records }
   }
+
   async switch(name, protocol, version, kind = 'plugin') {
     if (!['https','ssh'].includes(protocol)) throw new Error('请选择 HTTPS 或 SSH')
     const lockKey = `${kind}:${name}`
@@ -128,6 +185,7 @@ export class PluginRepositories {
         if (state.pushes.length) await this.git(dir, ['config','--local','--replace-all','remote.origin.pushurl',state.pushes[0]])
         throw new Error('切换失败，已尝试恢复原远端配置')
       }
+      this.cache.delete(dir)
       this.revision++
       return { name, kind, protocol }
     } finally { this.locks.delete(lockKey) }
@@ -168,6 +226,7 @@ export class PluginRepositories {
         if (addPush) await this.git(dir, ['config','--local','--unset-all','remote.origin.pushurl']).catch(() => {})
         throw new Error('反代切换失败，已尝试恢复原配置')
       }
+      this.cache.delete(dir)
       this.revision++
       return { name, kind, proxyEnabled: enabled }
     } finally { this.locks.delete(lockKey) }
@@ -214,9 +273,12 @@ export class PluginRepositories {
         await this.replaceValues(dir, 'jiuli.authOrigin', state.authOrigin ? [state.authOrigin] : [])
         throw new Error('认证切换失败，已尝试恢复原配置')
       }
+      this.cache.delete(dir)
       this.revision++
       return { name, kind, authEnabled: enabled }
     } finally { this.locks.delete(lockKey) }
   }
-  close() { for (const [file, listener] of this.watchers) fs.unwatchFile(file, listener); this.watchers.clear() }
+  close() {
+    this.cache.clear()
+  }
 }
