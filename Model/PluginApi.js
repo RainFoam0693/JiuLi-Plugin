@@ -1,10 +1,3 @@
-/**
- * 
- *Yunzai社区-Git收录接口无敌了好吧
- * 社区&插件库同时同步，双收录
- * 这RainFoam0693嘿壳直接读取插件库没啥意思
- */
-
 export const PLUGIN_SOURCES = [
   {
     name: '功能插件',
@@ -24,7 +17,7 @@ const TIMEOUT = 15000
 
 /**
  * 并发读取全部接口，返回 [{ item, source }]。
- * 单个接口失败时继续用另一个；全部失败才抛错，由索引层回退 Markdown。
+ * 单个接口失败时继续使用其他分类，全部失败才抛错，由索引层决定是否回退缓存。
  */
 export async function fetchPluginSources (fetcher = globalThis.fetch, sources = PLUGIN_SOURCES) {
   if (!Array.isArray(sources) || sources.length === 0) throw new Error('未配置插件接口')
@@ -50,7 +43,10 @@ async function fetchOne (source, fetcher) {
       signal: controller.signal,
       headers: { Accept: 'application/json' }
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    if (!response.ok) {
+      controller.abort()
+      throw new Error(`HTTP ${response.status}`)
+    }
     const payload = await response.json()
     const items = itemsOf(payload)
     if (!items.length) throw new Error('没有返回插件条目')

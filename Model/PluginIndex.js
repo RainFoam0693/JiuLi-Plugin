@@ -1,18 +1,11 @@
-/**
- * 有点看不懂此插件逻辑QWQ
- *
- */
-
-
-
-import { fetchPluginSources } from './PluginApi.js'
+import { fetchPluginSources, PLUGIN_SOURCES } from './PluginApi.js'
 
 const CACHE_TTL = 10 * 60 * 1000
 const RETRY_TTL = 60 * 1000
 const DESCRIPTION_LIMIT = 140
 let cache = null
 let pending = null
-let retryAfter = 0
+let generation = 0
 
 export function repositoryUrl(value) {
   const url = new URL(value)
@@ -24,12 +17,12 @@ export function repositoryUrl(value) {
   return { url: `https://${url.hostname}/${parts[0]}/${name}`, pathname: name }
 }
 
-function safeRepository(value) {
-  try {
-    return repositoryUrl(value).url
-  } catch {
-    return ''
+function firstRepository(...values) {
+  for (const value of values) {
+    if (!value) continue
+    try { return repositoryUrl(value) } catch { /* 继续尝试网页或克隆地址 */ }
   }
+  return null
 }
 
 /** 接口条目统一成安装与卡片使用的字段。 */
@@ -37,55 +30,73 @@ function parseApiEntries(records) {
   const entries = []
   for (const { item, source } of records) {
     try {
-      const repo = repositoryUrl(item.url || item.html_url || item.clone_url)
+      const repo = firstRepository(item.url, item.html_url, item.clone_url)
+      if (!repo) continue
       const pluginname = String(item.name || item.pluginname || item.repo || repo.pathname).trim()
-      const owner = String(item.owner || item.author || '').trim()
+      const author = item.owner || item.author
+      const owner = String(typeof author === 'string' ? author : author?.login || author?.name || '').trim()
       const aliases = [...pluginname.matchAll(/[（(]([\w.@-]+)[）)]/g)].map(match => match[1])
       if (item.repo) aliases.push(String(item.repo))
+      aliases.push(new URL(repo.url).pathname.slice(1))
       if (owner && item.repo) aliases.push(`${owner}/${item.repo}`)
       const describe = String(item.description || item.describe || '').trim()
-      const clone = safeRepository(item.clone_url)
+      const clone = firstRepository(item.clone_url)?.url
       entries.push({
         ...repo,
         pluginname,
-        aliases,
+        aliases: [...new Set(aliases)],
         author: owner,
         // 接口简介通常很长，截断后保持原版卡片的高度。
         describe: describe.length > DESCRIPTION_LIMIT ? `${describe.slice(0, DESCRIPTION_LIMIT)}…` : describe,
         category: item.category?.name || String(item.category || source),
         clone_url: clone ? `${clone}.git` : '',
-        mirrors: (Array.isArray(item.mirrors) ? item.mirrors : []).map(safeRepository).filter(Boolean)
+        mirrors: (Array.isArray(item.mirrors) ? item.mirrors : []).map(url => firstRepository(url)?.url).filter(Boolean)
       })
     } catch { /* 地址不规范的条目跳过 */ }
   }
-  return [...new Map(entries.map(entry => [entry.url.toLowerCase(), entry])).values()]
+  return entries
 }
 
-/** 只读接口：缓存 10 分钟；刷新失败时使用上次缓存，没有缓存则报错。 */
-export async function fetchPluginIndex(fetcher = globalThis.fetch) {
-  if (cache && Date.now() < Math.max(cache.time + CACHE_TTL, retryAfter)) return cache.entries
-  if (pending) return pending
-  pending = (async () => {
-    try {
-      const entries = parseApiEntries(await fetchPluginSources(fetcher))
-      if (!entries.length) throw new Error('接口没有可安装的插件')
-      cache = { time: Date.now(), entries }
-      return entries
-    } catch (error) {
-      if (cache) {
-        retryAfter = Date.now() + RETRY_TTL
-        globalThis.logger?.warn(`[插件管理器] 插件接口不可用，使用上次缓存：${error.message}`)
-        return cache.entries
-      }
-      throw new Error(`读取插件索引失败：${error.message}`)
+async function refreshIndex(fetcher, version, previous) {
+  try {
+    const records = await fetchPluginSources(fetcher)
+    const groups = new Map()
+    let complete = true
+    for (const { name } of PLUGIN_SOURCES) {
+      const entries = parseApiEntries(records.filter(record => record.source === name))
+      if (!entries.length) complete = false
+      groups.set(name, entries.length ? entries : previous?.groups.get(name) || [])
     }
-  })()
-  try { return await pending } finally { pending = null }
+    const all = [...groups.values()].flat()
+    if (!all.length) throw new Error('接口没有可安装的插件')
+    const entries = [...new Map(all.map(entry => [entry.url.toLowerCase(), entry])).values()]
+    const expires = Date.now() + (complete ? CACHE_TTL : RETRY_TTL)
+    if (version === generation) cache = { groups, entries, expires }
+    return entries
+  } catch (error) {
+    if (!previous) throw new Error(`读取插件索引失败：${error.message}`)
+    if (version === generation) cache = { ...previous, expires: Date.now() + RETRY_TTL }
+    globalThis.logger?.warn?.(`[插件管理器] 插件接口不可用，使用上次缓存：${error.message}`)
+    return previous.entries
+  }
 }
 
-/** 清空缓存，下次读取重新请求接口。 */
+/** 并发调用只刷新一次。缺失分类沿用旧数据并在一分钟后重试。 */
+export async function fetchPluginIndex(fetcher = globalThis.fetch) {
+  if (cache && Date.now() < cache.expires) return cache.entries
+  if (pending) return pending
+  const version = generation
+  pending = refreshIndex(fetcher, version, cache)
+  try {
+    return await pending
+  } finally {
+    if (version === generation) pending = null
+  }
+}
+
+/** 清空后早先发出的请求仍可返回给调用者，但不能覆盖新的缓存。 */
 export function clearPluginIndexCache() {
+  generation++
   cache = null
   pending = null
-  retryAfter = 0
 }
