@@ -28,7 +28,7 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
   await fs.writeFile(path.join(root, "package.json"), '{"type":"module"}')
   await fs.writeFile(path.join(root, "lib", "puppeteer", "puppeteer.js"),
     "export default { screenshot: (...args) => globalThis.__jiuliTestScreenshot(...args) }")
-  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js"]) {
+  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js", "Model/Background.js", "Model/ImageDownload.js"]) {
     await fs.copyFile(path.join(source, entry), path.join(fixture, entry))
   }
   await fs.writeFile(path.join(fixture, "Resources", "Code", "bg", "fallback.png"), "local")

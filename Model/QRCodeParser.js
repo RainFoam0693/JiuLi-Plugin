@@ -1,3 +1,4 @@
+import { checkImageSize, downloadImage } from "./ImageDownload.js"
 import fs from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -14,13 +15,11 @@ prepareZXingModule({
   }
 })
 
-const MAX_IMAGE_SIZE = 15 * 1024 * 1024
 const MAX_INPUT_PIXELS = 50 * 1024 * 1024
 const NORMALIZED_MAX_EDGE = 2400
 const QUIET_ZONE = 32
 const DETAIL_TARGET_EDGE = 1000
 const MAX_DETAIL_SOURCE_EDGE = 1400
-const DOWNLOAD_TIMEOUT = 10000
 let zbarModulePromise
 let wechatModulePromise
 
@@ -373,40 +372,10 @@ export default class QRCodeParser {
   }
 
   async download (url) {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT)
-
-    try {
-      const response = await fetch(url, {
-        signal: controller.signal,
-        redirect: "follow"
-      })
-      if (!response.ok)
-      { throw new Error(`图片下载失败（HTTP ${response.status}）`) }
-
-      const contentType = response.headers.get("content-type")?.toLowerCase() || ""
-      if (contentType && !contentType.startsWith("image/") && !contentType.includes("octet-stream"))
-      { throw new Error("链接返回的内容不是图片") }
-
-      const contentLength = Number(response.headers.get("content-length"))
-      if (contentLength > MAX_IMAGE_SIZE)
-      { throw new Error("图片不能超过 15 MB") }
-
-      return this.checkSize(Buffer.from(await response.arrayBuffer()))
-    } catch (error) {
-      if (error.name === "AbortError")
-      { throw new Error("图片下载超时") }
-      throw error
-    } finally {
-      clearTimeout(timer)
-    }
+    return (await downloadImage(url)).buffer
   }
 
   checkSize (buffer) {
-    if (!buffer.length)
-    { throw new Error("图片内容为空") }
-    if (buffer.length > MAX_IMAGE_SIZE)
-    { throw new Error("图片不能超过 15 MB") }
-    return buffer
+    return checkImageSize(buffer)
   }
 }

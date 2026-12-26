@@ -1,3 +1,4 @@
+import { getBgData } from "../Model/Background.js"
 import fs from "node:fs/promises"
 import File from "../Model/file.js"
 import path from "path"
@@ -6,40 +7,6 @@ import { getBaiduLatency } from "../Model/latency.js"
 
 const htmlDir = `${process.cwd()}/plugins/JiuLi-Plugin/Resources/SourceCode/`
 const tplFile = `${htmlDir}SourceCode.html`
-
-async function getLocalBg() {
-  const bgDir = `${process.cwd()}/plugins/JiuLi-Plugin/Resources/Code/bg`
-  try {
-    const files = (await fs.readdir(bgDir)).filter(f => /\.(?:jpe?g|png|webp)$/i.test(f))
-    if (files.length) {
-      const file = files[Math.floor(Math.random() * files.length)]
-      const buffer = await fs.readFile(path.join(bgDir, file))
-      const ext = path.extname(file).slice(1).toLowerCase()
-      const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg'
-      return `data:${mime};base64,${buffer.toString('base64')}`
-    }
-  } catch {}
-  return ''
-}
-
-async function getBgData() {
-  const url = 'https://t.alcy.cc/mp'
-  for (let i = 0; i < 3; i++) {
-    try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 3000)
-      const response = await fetch(url, { signal: controller.signal })
-      clearTimeout(timeout)
-      const contentType = response.headers.get('content-type') || ''
-      if (response.ok && contentType.startsWith('image/')) {
-        const buffer = Buffer.from(await response.arrayBuffer())
-        return `data:${contentType.split(';')[0]};base64,${buffer.toString('base64')}`
-      }
-    } catch (e) {}
-    if (i < 2) await new Promise(r => setTimeout(r, 500))
-  }
-  return await getLocalBg()
-}
 
 export class SourceCode extends plugin {
   constructor() {

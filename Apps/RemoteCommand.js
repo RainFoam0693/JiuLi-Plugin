@@ -1,48 +1,10 @@
+import { getBgData } from "../Model/Background.js"
 import { codeCardData } from "../Model/CardData.js"
 import puppeteer from "../../../lib/puppeteer/puppeteer.js"
 import hljs from "@highlightjs/cdn-assets/highlight.min.js"
 import { AnsiUp } from "ansi_up"
-import fs from "fs"
-import path from "path"
 import { getBaiduLatency } from "../Model/latency.js"
 const ansi_up = new AnsiUp
-
-// 背景图获取（yenai state 逻辑：远程优先，失败用本地 fallback）
-function getLocalBg() {
-  const bgDir = `${process.cwd()}/plugins/JiuLi-Plugin/Resources/Code/bg`
-  if (fs.existsSync(bgDir)) {
-    const files = fs.readdirSync(bgDir).filter(f => f.endsWith('.jpg') || f.endsWith('.png') || f.endsWith('.jpeg') || f.endsWith('.webp'))
-    if (files.length > 0) {
-      const file = files[Math.floor(Math.random() * files.length)]
-      const buffer = fs.readFileSync(path.join(bgDir, file))
-      const ext = file.split('.').pop()
-      const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg'
-      return `data:${mime};base64,${buffer.toString('base64')}`
-    }
-  }
-  return ''
-}
-
-async function getBgData() {
-  const remoteUrl = 'https://t.alcy.cc/mp'
-  for (let i = 0; i < 3; i++) {
-    try {
-      const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 3000)
-      const response = await fetch(remoteUrl, { signal: controller.signal })
-      clearTimeout(timeout)
-      const contentType = response.headers.get('content-type') || ''
-      if (contentType.startsWith('image/')) {
-        const buffer = await response.arrayBuffer()
-        const base64 = Buffer.from(buffer).toString('base64')
-        const mime = contentType.split(';')[0]
-        return `data:${mime};base64,${base64}`
-      }
-    } catch (e) {}
-    if (i < 2) await new Promise(r => setTimeout(r, 500))
-  }
-  return getLocalBg()
-}
 
 let prompt = cmd => [`echo "[$USER@$HOSTNAME $PWD]$([ "$UID" = 0 ]&&echo "#"||echo "$") ";${cmd}`]
 let inspectCmd = (cmd, data) => data.includes("\n") ?
@@ -135,7 +97,6 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
 
   async JSPic() {
     if(!this.e.isMaster)return false
-    const baiduLatency = await getBaiduLatency()
     const cmd = this.e.msg.replace("rjp", "").trim()
 
     logger.mark(`[远程命令] 执行Js：${logger.blue(cmd)}`)
@@ -154,7 +115,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
 
     Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
 
-    const bgData = await getBgData()
+    const [bgData, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
 
     const img = await puppeteer.screenshots("Code", {
       ...codeCardData(cmd, Code, baiduLatency),
@@ -185,7 +146,6 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
 
   async ShellPic() {
       if(!this.e.isMaster)return false
-    const baiduLatency = await getBaiduLatency()
     const cmd = this.e.msg.replace("rcp", "").trim()
     const ret = await Bot.exec(...prompt(cmd))
     if (process.platform == "win32") {
@@ -205,7 +165,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
     Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
     Code = inspectCmd(hljs.highlight(cmd, { language: langCmd }).value, Code)
 
-    const bgData = await getBgData()
+    const [bgData, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
 
     const img = await puppeteer.screenshot("Code", {
       ...codeCardData(cmd, Code, baiduLatency),
@@ -216,7 +176,6 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
 
   async CatchReply(msg) {
     const rets = [], echo = /^[dmf]mp/.test(this.e.msg)
-    const baiduLatency = await getBaiduLatency()
     let Code = []
     try { for (const i of msg) {
       const ret = await this.reply(i)
@@ -231,6 +190,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
     }
 
     if (Code.length) {
+      const baiduLatency = await getBaiduLatency()
       Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
       const cmd = this.e.msg.match(/^[dmf]mp?/)?.[0] || "消息发送"
       const img = await puppeteer.screenshot("Code", {

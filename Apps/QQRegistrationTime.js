@@ -1,4 +1,4 @@
-import fs from "node:fs/promises"
+import { getBgData } from "../Model/Background.js"
 import { frameworkInfo } from "../Model/CardData.js"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -16,7 +16,6 @@ const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 const htmlDir = `${path.join(pluginRoot, "Resources", "QQRegistrationTime")}${path.sep}`
 const tplFile = `${htmlDir}QQRegistrationTime.html`
 const iconBase = `${pathToFileURL(path.join(htmlDir, "icons")).href}/`
-const bgDir = path.join(pluginRoot, "Resources", "Code", "bg")
 
 export class QQRegistrationTime extends plugin {
   constructor () {
@@ -85,40 +84,4 @@ export class QQRegistrationTime extends plugin {
       return true
     }
   }
-}
-
-async function getLocalBg () {
-  try {
-    const files = (await fs.readdir(bgDir)).filter(file => /\.(?:jpe?g|png|webp)$/i.test(file))
-    if (files.length) {
-      const file = files[Math.floor(Math.random() * files.length)]
-      const buffer = await fs.readFile(path.join(bgDir, file))
-      const ext = path.extname(file).slice(1).toLowerCase()
-      const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg"
-      return `data:${mime};base64,${buffer.toString("base64")}`
-    }
-  } catch {}
-  return ""
-}
-
-async function getBgData () {
-  const url = "https://t.alcy.cc/mp"
-  for (let index = 0; index < 3; index++) {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 3000)
-    try {
-      const response = await fetch(url, { signal: controller.signal })
-      const contentType = response.headers.get("content-type") || ""
-      if (response.ok && contentType.startsWith("image/")) {
-        const buffer = Buffer.from(await response.arrayBuffer())
-        return `data:${contentType.split(";")[0]};base64,${buffer.toString("base64")}`
-      }
-    } catch {} finally {
-      clearTimeout(timeout)
-    }
-    if (index < 2) {
-      await new Promise(resolve => setTimeout(resolve, 500))
-    }
-  }
-  return getLocalBg()
 }

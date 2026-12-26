@@ -1,4 +1,11 @@
-export async function getBaiduLatency() {
+let pending
+
+export function getBaiduLatency() {
+  pending ??= measureLatency().finally(() => { pending = undefined })
+  return pending
+}
+
+async function measureLatency() {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 3000)
   const startTime = performance.now()
