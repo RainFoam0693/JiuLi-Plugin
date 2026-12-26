@@ -1,6 +1,5 @@
-import { checkImageSize, downloadImage } from "./ImageDownload.js"
+import { checkImageSize, downloadImage, MAX_IMAGE_SIZE } from "./ImageDownload.js"
 import fs from "node:fs/promises"
-import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -11,7 +10,7 @@ const require = createRequire(import.meta.url)
 const wasmPath = require.resolve("zxing-wasm/reader/zxing_reader.wasm")
 prepareZXingModule({
   overrides: {
-    wasmBinary: readFileSync(wasmPath)
+    wasmBinary: await fs.readFile(wasmPath)
   }
 })
 
@@ -32,6 +31,29 @@ const READER_OPTIONS = {
   maxNumberOfSymbols: 32
 }
 
+const whiteBorder = {
+  top: QUIET_ZONE, bottom: QUIET_ZONE, left: QUIET_ZONE, right: QUIET_ZONE, background: "#ffffff"
+}
+
+// 两个备用引擎共享同一张 RGBA 像素图。
+async function pixels(image) {
+  const { data, info } = await image.toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return {
+    data: new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength),
+    width: info.width, height: info.height
+  }
+}
+
+function fromPixels({ data, width, height }) {
+  return sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), { raw: { width, height, channels: 4 } })
+}
+
+function prepareImage(buffer) {
+  return pixels(sharp(buffer, { failOn: "none", limitInputPixels: MAX_INPUT_PIXELS })
+    .rotate()
+    .resize({ width: NORMALIZED_MAX_EDGE, height: NORMALIZED_MAX_EDGE, fit: "inside", withoutEnlargement: true }))
+}
+
 export default class QRCodeParser {
   async parse (input) {
     try {
@@ -40,16 +62,15 @@ export default class QRCodeParser {
       const markDamaged = () => { hasDamagedQRCode = true }
       let results = await this.decodeCandidates([{ name: "original", buffer }], markDamaged)
 
-      if (!results.length)
-      { results = await this.decodeWithZBar(buffer) }
-
-      if (!results.length)
-      { results = await this.decodeWithWechat(buffer) }
-
       if (!results.length) {
-        for await (const candidates of this.buildFallbackStages(buffer)) {
-          results = await this.decodeCandidates(candidates, markDamaged)
-          if (results.length) break
+        const image = await prepareImage(buffer)
+        results = await this.decodeWithZBar(image)
+        if (!results.length) results = await this.decodeWithWechat(image)
+        if (!results.length) {
+          for await (const candidates of this.buildFallbackStages(image)) {
+            results = await this.decodeCandidates(candidates, markDamaged)
+            if (results.length) break
+          }
         }
       }
 
@@ -87,7 +108,7 @@ export default class QRCodeParser {
 
     for (const candidate of candidates) {
       try {
-        const decoded = await readBarcodes(candidate.buffer, {
+        const decoded = await readBarcodes(candidate.buffer ?? await candidate.render(), {
           ...READER_OPTIONS,
           tryDownscale: candidate.name === "original",
           returnErrors: true
@@ -114,29 +135,11 @@ export default class QRCodeParser {
     })
   }
 
-  async decodeWithZBar (buffer) {
+  async decodeWithZBar (image) {
     try {
       zbarModulePromise ||= import("@undecaf/zbar-wasm")
       const { scanImageData } = await zbarModulePromise
-      const { data, info } = await sharp(buffer, {
-        failOn: "none",
-        limitInputPixels: MAX_INPUT_PIXELS
-      })
-        .rotate()
-        .resize({
-          width: NORMALIZED_MAX_EDGE,
-          height: NORMALIZED_MAX_EDGE,
-          fit: "inside",
-          withoutEnlargement: true
-        })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true })
-      const symbols = await scanImageData({
-        data: new Uint8ClampedArray(data),
-        width: info.width,
-        height: info.height
-      })
+      const symbols = await scanImageData(image)
 
       return this.normalizeResults(symbols
         .filter(symbol => symbol.typeName === "ZBAR_QRCODE")
@@ -152,31 +155,12 @@ export default class QRCodeParser {
     }
   }
 
-  async decodeWithWechat (buffer) {
+  async decodeWithWechat (image) {
     try {
       wechatModulePromise ||= import("qr-scanner-wechat")
       const { ready, scan } = await wechatModulePromise
-      const { data, info } = await sharp(buffer, {
-        failOn: "none",
-        limitInputPixels: MAX_INPUT_PIXELS
-      })
-        .rotate()
-        .resize({
-          width: NORMALIZED_MAX_EDGE,
-          height: NORMALIZED_MAX_EDGE,
-          fit: "inside",
-          withoutEnlargement: true
-        })
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true })
-
       await ready()
-      const result = await scan({
-        data: new Uint8ClampedArray(data),
-        width: info.width,
-        height: info.height
-      })
+      const result = await scan(image)
       if (!result?.text)
       { return [] }
 
@@ -202,90 +186,47 @@ export default class QRCodeParser {
     }
   }
 
-  async * buildFallbackStages (buffer) {
-    const base = sharp(buffer, {
-      failOn: "none",
-      limitInputPixels: MAX_INPUT_PIXELS
-    })
-      .rotate()
-      .flatten({ background: "#ffffff" })
-      .toColourspace("srgb")
-      .resize({
-        width: NORMALIZED_MAX_EDGE,
-        height: NORMALIZED_MAX_EDGE,
-        fit: "inside",
-        withoutEnlargement: true
-      })
+  async * buildFallbackStages (image) {
+    const { width, height } = image
+    const normalized = await fromPixels(image).flatten({ background: "#ffffff" }).greyscale().raw().toBuffer()
+    // 灰度完全一致的图片无法通过锐化、裁切或阈值化恢复二维码。
+    if (normalized.every(value => value === normalized[0])) return
 
-    const { data: normalized, info } = await base.png().toBuffer({ resolveWithObject: true })
-    const enhanced = await sharp(normalized)
-      .grayscale()
-      .normalize()
-      .sharpen({ sigma: 1 })
-      .png()
-      .toBuffer()
+    const gray = data => sharp(data, { raw: { width, height, channels: 1 } })
+      .pipelineColourspace("b-w").toColourspace("b-w")
+    const png = image => image.png({ compressionLevel: 1 }).toBuffer()
+    const enhanced = await gray(normalized).normalize().sharpen().raw().toBuffer()
 
     yield [
-      { name: "normalized", buffer: normalized },
-      { name: "enhanced", buffer: enhanced }
+      { name: "normalized", render: () => png(gray(normalized)) },
+      { name: "enhanced", render: () => png(gray(enhanced)) }
     ]
 
-    const regions = this.createScanRegions(info.width, info.height)
+    // 延迟到解码时才构造切片，一次只保留当前候选图。
+    const regions = this.createScanRegions(width, height)
     if (regions.length) {
-      const candidates = []
-      for (const [index, region] of regions.entries()) {
-        const tile = await sharp(enhanced)
-          .extract(region)
-          .extend({
-            top: QUIET_ZONE,
-            bottom: QUIET_ZONE,
-            left: QUIET_ZONE,
-            right: QUIET_ZONE,
-            background: "#ffffff"
-          })
-          .png()
-          .toBuffer()
-        candidates.push({ name: `region-${index + 1}`, buffer: tile })
-      }
-      yield candidates
+      yield regions.map((region, index) => ({
+        name: `region-${index + 1}`,
+        render: () => png(gray(enhanced).extract(region).extend(whiteBorder))
+      }))
     }
 
-    const detailRegions = this.createDetailRegions(info.width, info.height)
-    for (let offset = 0; offset < detailRegions.length; offset += 3) {
-      const candidates = []
-      for (const [index, region] of detailRegions.slice(offset, offset + 3).entries()) {
-        const tile = await sharp(normalized)
-          .extract(region)
-          .resize({
-            width: DETAIL_TARGET_EDGE,
-            height: DETAIL_TARGET_EDGE,
-            fit: "fill",
-            kernel: "lanczos3"
-          })
+    const details = this.createDetailRegions(width, height)
+    for (let offset = 0; offset < details.length; offset += 3) {
+      yield details.slice(offset, offset + 3).map((region, index) => ({
+        name: `detail-${offset + index + 1}`,
+        render: () => png(gray(normalized).extract(region)
+          .resize({ width: DETAIL_TARGET_EDGE, height: DETAIL_TARGET_EDGE, fit: "fill", kernel: "lanczos3" })
           .normalize()
-          .sharpen({ sigma: 0.8 })
-          .extend({
-            top: QUIET_ZONE,
-            bottom: QUIET_ZONE,
-            left: QUIET_ZONE,
-            right: QUIET_ZONE,
-            background: "#ffffff"
-          })
-          .png()
-          .toBuffer()
-        candidates.push({ name: `detail-${offset + index + 1}`, buffer: tile })
-      }
-      yield candidates
+          .sharpen()
+          .extend(whiteBorder))
+      }))
     }
 
-    const thresholds = []
-    for (const value of [96, 128, 160, 192]) {
-      thresholds.push({
-        name: `threshold-${value}`,
-        buffer: await sharp(enhanced).threshold(value).png().toBuffer()
-      })
-    }
-    yield thresholds
+    yield [96, 128, 160, 192].map(value => ({
+      name: `threshold-${value}`,
+      render: () => png(gray(enhanced).threshold(value))
+    }))
   }
 
   createScanRegions (width, height) {
@@ -368,7 +309,13 @@ export default class QRCodeParser {
     { return this.download(input) }
 
     const filePath = input.startsWith("file://") ? fileURLToPath(input) : path.resolve(input)
-    return this.checkSize(await fs.readFile(filePath))
+    const file = await fs.open(filePath, "r")
+    try {
+      if ((await file.stat()).size > MAX_IMAGE_SIZE) throw new Error("图片不能超过 15 MB")
+      return this.checkSize(await file.readFile())
+    } finally {
+      await file.close()
+    }
   }
 
   async download (url) {

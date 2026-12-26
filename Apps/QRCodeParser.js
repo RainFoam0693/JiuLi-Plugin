@@ -49,8 +49,10 @@ export class QRCodeParser extends plugin {
   }
 
   async getImageUrl (e) {
-    if (e?.img?.[0])
-    { return e.img[0] }
+    const attached = Array.isArray(e?.img) ? e.img[0] : e?.img
+    if (typeof attached === "string" || Buffer.isBuffer(attached)) return attached
+    const image = attached || e?.message?.find?.(item => item.type === "image")
+    if (image?.url || image?.file) return image.url || image.file
 
     let reply
     try {
@@ -66,7 +68,7 @@ export class QRCodeParser extends plugin {
       logger.debug(`[二维码解析] 获取引用消息失败：${error.message}`)
     }
 
-    const image = reply?.message?.find(item => item.type === "image")
-    return image?.url || image?.file || null
+    const quoted = reply?.message?.find?.(item => item.type === "image")
+    return quoted?.url || quoted?.file || null
   }
 }

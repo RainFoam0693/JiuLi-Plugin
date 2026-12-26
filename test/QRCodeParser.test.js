@@ -144,3 +144,64 @@ test("ZXing 和 ZBar 未命中时使用 WeChatQRCode WASM 兜底", async () => {
   assert.equal(result.data, "wechat-fallback")
   assert.equal(result.Result[0].symbologyIdentifier, "WeChatQRCode")
 })
+
+test("单独验证灰度、分区、细节和阈值候选图可以解码，不依赖前置引擎命中", async () => {
+  const qr = await QRCode.toBuffer("test-all-stages", { width: 230, margin: 2 })
+  const image = await sharp({ create: { width: 600, height: 1200, channels: 3, background: "#fff" } })
+    .composite([{ input: qr, left: 50, top: 50 }])
+    .png().toBuffer()
+  class StageParser extends QRCodeParser {
+    async decodeWithZBar () { return [] }
+    async decodeWithWechat () { return [] }
+    async decodeCandidates (candidates, onDamaged) {
+      const first = candidates[0]
+      if (!first.name.startsWith(this.stage)) return []
+      return super.decodeCandidates([first], onDamaged)
+    }
+  }
+  const fallback = new StageParser()
+  for (const stage of ["normalized", "region-1", "detail-1", "threshold-96"]) {
+    fallback.stage = stage
+    const result = await fallback.parse(image)
+    assert.equal(result.data, "test-all-stages", stage)
+  }
+})
+
+test("纯色图跳过无效的切片和阈值转换，保留原始识别流程", async () => {
+  const visited = []
+  class EmptyParser extends QRCodeParser {
+    async decodeCandidates (candidates) { visited.push(candidates[0].name); return [] }
+    async decodeWithZBar (image) { visited.push(image); return [] }
+    async decodeWithWechat (image) { visited.push(image); return [] }
+  }
+  const buffer = await sharp({ create: { width: 640, height: 800, channels: 3, background: "#123" } }).png().toBuffer()
+  const result = await new EmptyParser().parse(buffer)
+  assert.equal(result.code, 1)
+  assert.equal(visited.length, 3)
+  assert.equal(visited[0], "original")
+  assert.equal(visited[1].data.byteLength, 640 * 800 * 4)
+  assert.equal(visited[1], visited[2])
+})
+
+test("生成与解析指令往返，兼容字符串、消息段和引用图片，空内容与过长内容有提示", async t => {
+  const { plugin, segment } = globalThis
+  t.after(() => { globalThis.plugin = plugin; globalThis.segment = segment })
+  globalThis.plugin = class {}
+  globalThis.segment = { image: file => ({ type: "image", file }) }
+  const { QRCode: Generator } = await import("../Apps/QRCode.js")
+  const { QRCodeParser: Reader } = await import("../Apps/QRCodeParser.js")
+  const generator = new Generator()
+  generator.reply = message => message
+  generator.e = { msg: "二维码 你好" }
+  const image = await generator.QRCode()
+  const reader = new Reader()
+  assert.equal(await reader.getImageUrl({ img: "https://example.org/img" }), "https://example.org/img")
+  assert.equal(await reader.getImageUrl({ message: [image] }), image.file)
+  assert.equal(await reader.getImageUrl({ getReply: async () => ({ message: [image] }) }), image.file)
+  const parsed = await parser.parse(image.file)
+  assert.equal(parsed.data, "你好")
+  generator.e.msg = "二维码   "
+  assert.match(await generator.QRCode(), /输入/)
+  generator.e.msg = "二维码" + "a".repeat(4000)
+  assert.match(await generator.QRCode(), /缩短/)
+})

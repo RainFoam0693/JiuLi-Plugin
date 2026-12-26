@@ -16,10 +16,16 @@ export class QRCode extends plugin {
     })
   }
 
-  async QRCode(e) {
-    const msg = this.e.msg.replace("二维码", "").trim()
-    logger.mark(`[二维码生成] 信息：${logger.blue(msg)}`)
-    const img = (await QR.toDataURL(msg)).replace("data:image/png;base64,", "base64://")
-    await this.reply(segment.image(img), true)
+  async QRCode() {
+    const msg = this.e.msg.slice("二维码".length).trim()
+    if (!msg) return this.reply("请在二维码后输入需要生成的内容", true)
+    let image
+    try {
+      image = await QR.toBuffer(msg)
+    } catch (error) {
+      logger.warn(`[二维码生成] ${error.message}`)
+      return this.reply("二维码生成失败，请缩短内容后重试", true)
+    }
+    return this.reply(segment.image(image), true)
   }
 }
