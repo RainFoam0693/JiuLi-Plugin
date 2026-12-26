@@ -1,13 +1,8 @@
 import { getBgData } from "../Model/Background.js"
-import fs from "node:fs/promises"
-import File from "../Model/file.js"
-import puppeteer from "../../../lib/puppeteer/puppeteer.js"
-import MarkdownIt from "markdown-it"
+import { cardTemplate } from "../Model/CardData.js"
+import { readDocument } from "../Model/Document.js"
 import { getBaiduLatency } from "../Model/latency.js"
-const md = new MarkdownIt({ html: true })
-
-const htmlDir = `${process.cwd()}/plugins/JiuLi-Plugin/Resources/Markdown/`
-const tplFile = `${htmlDir}Markdown.html`
+import puppeteer from "../../../lib/puppeteer/puppeteer.js"
 
 export class Markdown extends plugin {
   constructor() {
@@ -25,40 +20,21 @@ export class Markdown extends plugin {
     })
   }
 
-  async Markdown(e) {
-    if(!this.e.isMaster)return false
-    const msg = this.e.msg.replace("md", "").trim()
-    logger.mark(`[Markdown] 查看：${logger.blue(msg)}`)
-
-    let mdFile = msg
-    if (/^https?:\/\//.test(msg)) {
-      mdFile = `${process.cwd()}/data/cache.md`
-      const ret = await Bot.download(msg, mdFile)
-      if (!ret) {
-        await this.reply("文件下载错误", true)
-        return false
-      }
+  async Markdown() {
+    if (!this.e.isMaster) return false
+    try {
+      const { text } = await readDocument(this, this.e.msg.slice(2).trim())
+      const { renderMarkdown } = await import("../Model/DocumentHighlight.js")
+      const Markdown = renderMarkdown(text)
+      const [background, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
+      const img = await puppeteer.screenshot("Markdown", {
+        ...cardTemplate("Markdown"), Markdown, background, baidu_latency: baiduLatency,
+        pageGotoParams: { waitUntil: "networkidle2" }
+      })
+      return this.reply(img || "生成图片失败，请检查渲染服务", true)
+    } catch (error) {
+      logger.error("[JiuLi-Plugin][Markdown] 预览失败", error)
+      return this.reply(`预览失败：${error.message}`, true)
     }
-
-    mdFile = await new File(this).choose(mdFile)
-    if (!mdFile) {
-      await this.reply("文件不存在", true)
-      return false
-    }
-
-    const Markdown = md.render(await fs.readFile(mdFile, "utf-8"))
-    const [bgData, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
-    const img = await puppeteer.screenshot("Markdown", {
-      tplFile,
-      htmlDir,
-      Markdown,
-      background: bgData,
-      baidu_latency: baiduLatency,
-      pageGotoParams: {
-        waitUntil: "networkidle2"
-      }
-    })
-
-    await this.reply(img, true)
   }
 }

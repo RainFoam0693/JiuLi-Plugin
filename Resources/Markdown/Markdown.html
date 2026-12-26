@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JiuLi // Markdown</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css">
+    <style>{{@highlightCss}}</style>
     <style>
         :root {
             --mint: #72f7ce;
@@ -205,6 +205,7 @@
         .latency-pill { min-width: 124px; height: 46px; padding: 0 19px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid rgba(255,255,255,.38); border-radius: 999px; color: var(--text); font: 650 14px var(--mono); background: linear-gradient(145deg, rgba(255,255,255,.27), rgba(255,255,255,.10) 50%, rgba(117,232,255,.16)); box-shadow: inset 0 1px rgba(255,255,255,.58), 0 12px 28px rgba(17,29,50,.16); backdrop-filter: blur(24px) saturate(190%); }
         .latency-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 5px var(--mint), 0 0 12px rgba(114,247,206,.70); }
         .latency-dot.offline { background: #ff7b8b; box-shadow: 0 0 5px #ff7b8b, 0 0 12px rgba(255,123,139,.70); }
+        pre .hljs-comment, pre .hljs-quote { color: #c4d4e9; }
     </style>
 </head>
 <body>
@@ -240,14 +241,12 @@
         </footer>
     </main>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
     <script>
         const bgData = '{{@background}}';
         if (bgData && bgData !== 'undefined' && bgData.trim() !== '') {
             document.getElementById('pageBg').style.backgroundImage = `url('${bgData}')`;
             document.getElementById('cardBg').style.backgroundImage = `url('${bgData}')`;
         }
-        document.querySelectorAll('pre code').forEach(el => hljs.highlightElement(el));
         document.getElementById('date').innerText = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
     </script>
 </body>

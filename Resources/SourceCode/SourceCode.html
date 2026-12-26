@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JiuLi // Source Viewer</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <style>{{@highlightCss}}</style>
     <style>
         :root {
             --mint: #72f7ce;
@@ -190,9 +190,8 @@
         code { color: var(--text) !important; font-family: var(--mono) !important; font-size: 14px !important; line-height: 1.68 !important; background: transparent !important; text-shadow: 0 1px 6px rgba(10,20,36,.36); }
         .hljs { padding: 0 !important; background: transparent !important; }
 
-        .hljs-ln-numbers { padding: 0 18px !important; text-align: right; vertical-align: top; color: rgba(114,247,206,.45) !important; border-right: 1px solid rgba(255,255,255,.14) !important; font-size: 13px !important; user-select: none; }
-        .hljs-ln-code { padding-left: 20px !important; }
-        .hljs-ln tr:hover { background: rgba(255,255,255,.035) !important; }
+        pre code.hljs { display: block; position: relative; padding-left: 8ch !important; }
+        .line-number { position: absolute; left: 0; width: 6.5ch; padding-right: 1ch; text-align: right; color: rgba(114,247,206,.75); border-right: 1px solid rgba(255,255,255,.14); user-select: none; font-style: normal; font-weight: 400; }
 
         .footer {
             display: flex;
@@ -229,6 +228,7 @@
 
         .latency-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 5px var(--mint), 0 0 12px rgba(114,247,206,.70); }
         .latency-dot.offline { background: #ff7b8b; box-shadow: 0 0 5px #ff7b8b, 0 0 12px rgba(255,123,139,.70); }
+        pre .hljs-comment, pre .hljs-quote { color: #c4d4e9; }
     </style>
 </head>
 <body>
@@ -256,7 +256,7 @@
         <section class="code-container">
             <div class="code-wrapper">
                 <div class="code-visual" id="codeVisual"></div>
-                <pre><code class="hljs" data-ln-start-from="{{lnStart}}">{{@SourceCode}}</code></pre>
+                <pre><code class="hljs">{{@SourceCode}}</code></pre>
             </div>
         </section>
 
@@ -273,8 +273,6 @@
         </footer>
     </main>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlightjs-line-numbers.js/2.8.0/highlightjs-line-numbers.min.js"></script>
     <script>
         const bgData = '{{@bgData}}';
         if (bgData && bgData !== 'undefined' && bgData.trim() !== '') {
@@ -282,11 +280,6 @@
                 document.getElementById(id).style.backgroundImage = `url('${bgData}')`;
             }
         }
-
-        const suffix = '{{fileSuffix}}';
-        if (hljs.getLanguage(suffix)) document.querySelector('code').classList.add('language-' + suffix);
-        hljs.highlightAll();
-        hljs.initLineNumbersOnLoad();
     </script>
 </body>
 </html>

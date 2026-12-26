@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>JiuLi // Terminal</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/tokyo-night-dark.min.css">
+    <style>{{@highlightCss}}</style>
     <style>
         :root {
             --bg-main: #8da9c6;
@@ -424,8 +424,6 @@
             bottom: 0;
             {{if bgData}}
             background-image: url('{{bgData}}');
-            {{else}}
-            background-image: url('https://t.alcy.cc/mp');
             {{/if}}
             background-size: cover;
             background-position: center;
