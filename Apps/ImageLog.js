@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import puppeteer from "../../../lib/puppeteer/puppeteer.js";
 import path from "node:path";
-import { parseLogCommand, selectLogLines } from "../Model/ImageLog.js";
+import { highlightLogLine } from "../Model/LogHighlight.js";
+import { parseLogCommand, readLogLines } from "../Model/ImageLog.js";
 
 const dateFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const now = () => dateFormat.format(new Date());
@@ -76,18 +77,17 @@ export class ImageLog extends plugin {
     const options = parseLogCommand(this.e.msg);
     if (!options) return false;
     const logFile = this.logFileOf(options.isError);
-    let raw;
+    let log;
     try {
-      raw = await fs.readFile(logFile, "utf8");
+      log = await readLogLines(logFile, options);
     } catch (error) {
       if (error.code === "ENOENT") return this.reply(`还没生成日志文件：${logFile}`);
       logger.error("[JiuLi-Plugin][图片日志] 读取日志失败", error);
       return this.reply("读取日志失败，请检查日志文件权限");
     }
-    const log = selectLogLines(raw, options);
     if (!log.length) return this.reply("暂无相关日志");
     try {
-      const image = await this.generateLogImage(log);
+      const image = await this.generateLogImage(log, logFile);
       if (!image) return this.reply("生成日志图片失败，请查看后台日志");
       return this.reply(segment.image(image), true);
     } catch (error) {
@@ -96,8 +96,8 @@ export class ImageLog extends plugin {
     }
   }
 
-  async generateLogImage(log) {
-    const html = await this.generateLogHtml(log);
+  async generateLogImage(log, logFile) {
+    const html = await this.generateLogHtml(log, logFile);
 
     /** 用框架已启动的浏览器：chromium 路径、中文字体、复用都由框架负责 */
     const browser = await puppeteer.browserInit();
@@ -122,9 +122,8 @@ export class ImageLog extends plugin {
     return buffer;
   }
 
-  async generateLogHtml(log) {
-    const { default: hljs } = await import("highlight.js");
-    const fileName = parseLogCommand(this.e.msg).isError ? "error.log" : path.basename(this.logFileOf(false));
+  async generateLogHtml(log, logFile) {
+    const fileName = path.basename(logFile);
     const date = now();
     const css = await getHighlightCss();
 
@@ -132,7 +131,7 @@ export class ImageLog extends plugin {
       .map((line, idx) => `
         <div class="log-line">
           <span class="line-number">${idx + 1}</span>
-          <pre><code>${hljs.highlightAuto(line).value}</code></pre>
+          <pre><code>${highlightLogLine(line)}</code></pre>
         </div>
       `)
       .join('');
@@ -208,7 +207,8 @@ export class ImageLog extends plugin {
             pre {
               margin: 0;
               white-space: pre-wrap;
-              word-wrap: break-word;
+              overflow-wrap: anywhere;
+              min-width: 0;
               flex: 1;
             }
             code {
