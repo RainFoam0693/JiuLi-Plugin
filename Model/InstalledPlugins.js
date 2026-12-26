@@ -4,7 +4,7 @@ import { PAGE_SIZE, buildInstalledPage } from './PluginSearch.js'
 
 const reserved = new Set(['config', 'logs', 'data', 'temp', 'node_modules'])
 
-export function isProtectedDirectory(name, protectedPlugins) {
+export function isProtectedDirectory(name, protectedPlugins = []) {
   const key = name.toLowerCase()
   return key.startsWith('.') || reserved.has(key) || protectedPlugins.some(item => String(item).toLowerCase() === key)
 }

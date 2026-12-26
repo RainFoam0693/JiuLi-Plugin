@@ -9,6 +9,7 @@ import { PAGE_SIZE, SEARCH_LIMIT, buildSearchPages, buildMarketPage, parseReposi
 import { withRenderSlot } from '../Model/RenderSlot.js'
 import { localBackground } from '../Model/Background.js'
 import { loadInstalledPage, isProtectedDirectory } from '../Model/InstalledPlugins.js'
+import { beginPluginChange, stagePlugin } from '../Model/PluginDirectory.js'
 import puppeteer from '../../../lib/puppeteer/puppeteer.js'
 import { randomUUID } from 'node:crypto'
 import { isOfficialQQBot, inspectInstallerCallback, listButtons, installedButtons, searchButtons, replyWithInstallerButtons } from '../Model/InstallerButtons.js'
@@ -368,27 +369,30 @@ export class PluginManager extends plugin {
   /** 两种安装方式共用：校验目录 → 准备地址 → 下载 → 校正 origin → 安装依赖。 */
   async installPluginEntry(e, entry, branch = '') {
     checkConfigFileChanges()
-    const repo = repositoryUrl(entry.url)
-    const name = repo.pathname
-    const targetPath = path.join(CONFIG.pluginsDir, name)
-    if (fs.existsSync(targetPath)) return e.reply(`[${name}] 已存在`)
-
-    const canonical = this.cloneUrl(repo)
-    const sources = await this.cloneSources(repo, entry)
-    const label = entry.pluginname || name
-    await e.reply(`[${label}] 开始下载${branch ? `分支 ${branch}` : ''}...`)
-
-    const result = await this.cloneWithFallback(e, sources, targetPath, branch)
-    if (result.error) {
-      return e.reply(`安装失败：\n${this.maskSecret(result.stderr || result.error.message)}`)
+    let release
+    try {
+      const repo = repositoryUrl(entry.url)
+      const name = repo.pathname
+      if (isProtectedDirectory(name)) return e.reply('不能将插件安装到保留目录')
+      const targetPath = path.resolve(CONFIG.pluginsDir, name)
+      release = beginPluginChange(targetPath)
+      await stagePlugin(targetPath, async staged => {
+        const canonical = this.cloneUrl(repo)
+        const sources = await this.cloneSources(repo, entry)
+        await e.reply(`[${entry.pluginname || name}] 开始下载${branch ? `分支 ${branch}` : ''}...`)
+        const result = await this.cloneWithFallback(e, sources, staged, branch)
+        if (result.error) throw new Error(result.stderr || result.error.message)
+        if (result.used !== canonical) {
+          const restored = await this.runCommand('git', ['remote', 'set-url', 'origin', canonical], { cwd: staged })
+          if (restored.error) throw new Error(`[${name}] 设置平台原始远端地址失败，请检查 Git 配置权限`)
+        }
+      })
+      return await this.installDependencies(name, e, targetPath)
+    } catch (error) {
+      return e.reply(`安装失败：\n${this.maskSecret(error.message)}`)
+    } finally {
+      release?.()
     }
-
-    // 认证、反代、镜像地址只用于下载，origin 一律改回平台规范地址。
-    if (result.used !== canonical) {
-      const restored = await this.runCommand('git', ['remote', 'set-url', 'origin', canonical], { cwd: targetPath })
-      if (restored.error) return e.reply(`[${name}] 已下载，但设置平台原始远端地址失败，请检查 Git 配置权限后再安装依赖。`)
-    }
-    return this.installDependencies(name, e)
   }
 
   /** 按锅巴设置生成主地址；SSH 使用 git@ 形式。 */
@@ -430,14 +434,14 @@ export class PluginManager extends plugin {
   }
 
   /** 按顺序下载，失败后清理半成品目录换下一个来源。 */
-  async cloneWithFallback(e, sources, targetPath, branch) {
+  async cloneWithFallback(e, sources, staged, branch) {
     let result = { error: new Error('没有可用的克隆地址') }
     for (let index = 0; index < sources.length; index++) {
-      result = await this.gitClone(sources[index], targetPath, branch)
+      result = await this.gitClone(sources[index], staged, branch)
       if (!result.error) return { ...result, used: sources[index] }
       if (index < sources.length - 1) {
         await e.reply('克隆失败，正在尝试下一个来源...')
-        if (fs.existsSync(targetPath)) fs.rmSync(targetPath, { recursive: true, force: true })
+        await fs.promises.rm(staged, { recursive: true, force: true })
       }
     }
     return result
@@ -522,12 +526,6 @@ export class PluginManager extends plugin {
    */
   async gitClone(url, targetPath, branch = '') {
     try {
-      // 确保目标目录存在
-      const parentDir = path.dirname(targetPath)
-      if (!fs.existsSync(parentDir)) {
-        fs.mkdirSync(parentDir, { recursive: true })
-      }
-
       // 彻底解决 "could not read Username"：
       // 1. -c credential.helper='' 禁用系统弹出的凭据管理器
       // 2. GIT_TERMINAL_PROMPT=0 禁用终端交互询问
@@ -563,11 +561,9 @@ export class PluginManager extends plugin {
   /**
    * 安装插件依赖
    */
-  async installDependencies(name, e) {
+  async installDependencies(name, e, pluginPath) {
     try {
       await e.reply(`[${name}] 下载成功，正在安装依赖环境...`)
-      const pluginPath = path.join(CONFIG.pluginsDir, name)
-
       // 检查是否存在package.json
       const packageJsonPath = path.join(pluginPath, 'package.json')
       if (!fs.existsSync(packageJsonPath)) {
@@ -719,6 +715,7 @@ export class PluginManager extends plugin {
   async switchPluginBranch(e, force = false) {
     if (!this.checkPermission(e)) return false
 
+    let release
     try {
       const commandPattern = force
         ? /^#插件强制(?:切换|换)分支/
@@ -745,6 +742,7 @@ export class PluginManager extends plugin {
 
       const pluginsRoot = path.resolve(CONFIG.pluginsDir)
       const pluginPath = path.resolve(pluginsRoot, name)
+      release = beginPluginChange(pluginPath)
       const relativePath = path.relative(pluginsRoot, pluginPath)
       if (!relativePath || relativePath.startsWith(`..${path.sep}`) || relativePath === '..' || path.isAbsolute(relativePath)) {
         return e.reply('插件路径不安全，已拒绝操作')
@@ -903,6 +901,8 @@ export class PluginManager extends plugin {
     } catch (error) {
       logger.error(`[插件管理器] 切换插件分支失败: ${error.message}`)
       return e.reply(`切换插件分支失败：${this.maskSecret(error.message)}`)
+    } finally {
+      release?.()
     }
   }
 
@@ -946,6 +946,7 @@ export class PluginManager extends plugin {
   async uninstallPlugin(e) {
     if (!this.checkPermission(e)) return false
 
+    let release
     try {
       const match = e.msg.match(/^#(删除|卸载)插件(.*)$/)
       if (!match) return false
@@ -959,6 +960,7 @@ export class PluginManager extends plugin {
 
       if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') return e.reply('插件名称格式不正确')
       const pluginPath = path.join(CONFIG.pluginsDir, name)
+      release = beginPluginChange(pluginPath)
       const entry = await fs.promises.lstat(pluginPath).catch(error => {
         if (error.code !== 'ENOENT') throw error
       })
@@ -970,7 +972,9 @@ export class PluginManager extends plugin {
       await e.reply(`插件 [${name}] 卸载成功`)
     } catch (error) {
       logger.error(`[插件管理器] 卸载插件失败: ${error.message}`)
-      e.reply(`卸载插件失败: ${error.message}`)
+      return e.reply(`卸载插件失败: ${error.message}`)
+    } finally {
+      release?.()
     }
   }
 
