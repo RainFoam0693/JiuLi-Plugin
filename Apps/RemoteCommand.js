@@ -1,23 +1,15 @@
-import { getBgData } from "../Model/Background.js"
-import { codeCardData } from "../Model/CardData.js"
+import { renderCodeOutput } from "../Model/CodeOutput.js"
 import puppeteer from "../../../lib/puppeteer/puppeteer.js"
-import hljs from "@highlightjs/cdn-assets/highlight.min.js"
-import { AnsiUp } from "ansi_up"
-import { getBaiduLatency } from "../Model/latency.js"
-const ansi_up = new AnsiUp
 
 let prompt = cmd => [`echo "[$USER@$HOSTNAME $PWD]$([ "$UID" = 0 ]&&echo "#"||echo "$") ";${cmd}`]
 let inspectCmd = (cmd, data) => data.includes("\n") ?
   data.replace(/ ?\n/, ` ${cmd}\n`) : `${data} ${cmd}`
-let langCmd = "sh"
 
 if (process.platform == "win32") {
   // 固定 PowerShell、管道及传统控制台命令的输出编码为 UTF-8。
   prompt = cmd => [`powershell -NoLogo -NoProfile -EncodedCommand ${Buffer.from(`$ProgressPreference="SilentlyContinue";chcp 65001 > $null;[Console]::InputEncoding=[System.Text.Encoding]::UTF8;[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);$OutputEncoding=[System.Text.UTF8Encoding]::new($false);prompt;${cmd}`, "utf-16le").toString("base64")}`, { encoding: "buffer" }]
   inspectCmd = (cmd, data) => data.includes("\n") ?
     data.replace(/\r\n/g, "\n").replace(/ ?\n/, ` ${cmd}\n`) : `${data} ${cmd}`
-  hljs.registerLanguage("powershell", (await import("@highlightjs/cdn-assets/es/languages/powershell.min.js")).default)
-  langCmd = "powershell"
 } else if (process.env.SHELL?.endsWith("/bash"))
   prompt = cmd => [
     `"$0" -ic 'echo "\${PS1@P}"';${cmd}`,
@@ -80,7 +72,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
   }
 
   async JS() {
-    if(!(this.e.isMaster))return false
+    if (!this.e.isMaster) return false
     const cmd = this.e.msg.replace(/rjp?/, "").trim()
 
     logger.mark(`[远程命令] 执行Js：${logger.blue(cmd)}`)
@@ -96,7 +88,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
   }
 
   async JSPic() {
-    if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const cmd = this.e.msg.replace("rjp", "").trim()
 
     logger.mark(`[远程命令] 执行Js：${logger.blue(cmd)}`)
@@ -107,26 +99,20 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
     if (!ret.stdout && !ret.error)
       return this.reply("命令执行完成，没有返回值", true)
 
-    let Code = []
+    const Code = []
     if (ret.stdout)
       Code.push(ret.stdout)
     if (ret.error)
       Code.push(`错误：\n${Bot.Loging(ret.error)}`)
 
-    Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
-
-    const [bgData, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
-
-    const img = await puppeteer.screenshots("Code", {
-      ...codeCardData(cmd, Code, baiduLatency),
-      multiPageHeight: 20000,
-      deviceScaleFactor: 3, bgAvailable: !!bgData, bgData
+    const img = await renderCodeOutput(puppeteer, cmd, Code.join("\n\n"), {
+      background: true, multiPage: true, scale: 3
     })
     return this.reply(img, true)
   }
 
   async Shell() {
-     if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const cmd = this.e.msg.replace(/rcp?/, "").trim()
     const ret = await Bot.exec(...prompt(cmd))
     if (process.platform == "win32") {
@@ -145,7 +131,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
   }
 
   async ShellPic() {
-      if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const cmd = this.e.msg.replace("rcp", "").trim()
     const ret = await Bot.exec(...prompt(cmd))
     if (process.platform == "win32") {
@@ -156,27 +142,23 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
     if (!ret.stdout && !ret.stderr && !ret.error)
       return this.reply("命令执行完成，没有返回值", true)
 
-    let Code = []
+    const Code = []
     if (ret.stdout)
       Code.push(ret.stdout)
     if (ret.error)
       Code.push(`远程命令错误：\n${Bot.Loging(ret.error)}`)
 
-    Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
-    Code = inspectCmd(hljs.highlight(cmd, { language: langCmd }).value, Code)
-
-    const [bgData, baiduLatency] = await Promise.all([getBgData(), getBaiduLatency()])
-
-    const img = await puppeteer.screenshot("Code", {
-      ...codeCardData(cmd, Code, baiduLatency),
-      deviceScaleFactor: 3, bgAvailable: !!bgData, bgData
+    if (ret.stderr) Code.push(`标准错误输出：\n${ret.stderr}`)
+    const { highlightCommand } = await import("../Model/ShellHighlight.js")
+    const img = await renderCodeOutput(puppeteer, cmd, Code.join("\n\n"), {
+      background: true, scale: 3, format: html => inspectCmd(highlightCommand(cmd), html)
     })
     return this.reply(img, true)
   }
 
   async CatchReply(msg) {
     const rets = [], echo = /^[dmf]mp/.test(this.e.msg)
-    let Code = []
+    const Code = []
     try { for (const i of msg) {
       const ret = await this.reply(i)
       rets.push(ret)
@@ -190,19 +172,15 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
     }
 
     if (Code.length) {
-      const baiduLatency = await getBaiduLatency()
-      Code = await ansi_up.ansi_to_html(Code.join("\n\n"))
       const cmd = this.e.msg.match(/^[dmf]mp?/)?.[0] || "消息发送"
-      const img = await puppeteer.screenshot("Code", {
-        ...codeCardData(cmd, Code, baiduLatency), deviceScaleFactor: 3
-      })
-      this.reply(img, true)
+      const img = await renderCodeOutput(puppeteer, cmd, Code.join("\n\n"), { scale: 3 })
+      await this.reply(img, true)
     }
     return rets
   }
 
   async DirectMsg() {
-     if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const ret = await this.evalSync(this.e.msg.replace(/^dmp?/, ""), false, true)
     if (ret.error)
       return this.reply(`错误：\n${ret.error.stack}`, true)
@@ -214,7 +192,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
   }
 
   async MultiMsg() {
-     if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const ret = await this.evalSync(this.e.msg.replace(/^mmp?/, ""), false, true)
     if (ret.error)
       return this.reply(`错误：\n${ret.error.stack}`, true)
@@ -226,7 +204,7 @@ ${(isValue && !String(err).includes("SyntaxError: Unexpected")) ? `return (${cmd
   }
 
   async ForwardMsg() {
-     if(!this.e.isMaster)return false
+    if (!this.e.isMaster) return false
     const ret = await this.evalSync(this.e.msg.replace(/^fmp?/, ""), false, true)
     if (ret.error)
       return this.reply(`错误：\n${ret.error.stack}`, true)

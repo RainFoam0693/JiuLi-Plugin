@@ -1,8 +1,5 @@
-import { codeCardData } from "../Model/CardData.js"
+import { renderCodeOutput } from "../Model/CodeOutput.js"
 import puppeteer from "../../../lib/puppeteer/puppeteer.js"
-import { AnsiUp } from "ansi_up"
-import { getBaiduLatency } from "../Model/latency.js"
-const ansi_up = new AnsiUp
 
 const errorTips = "未使用脚本安装，此功能出错属于正常情况\n请参阅 JiuLi-Plugin 的 README.md"
 
@@ -38,7 +35,8 @@ export class SystemInfo extends plugin {
         },
         {
           reg: "^#?系统测试$",
-          fnc: "SystemBench"
+          fnc: "SystemBench",
+          permission: "master"
         }
       ]
     })
@@ -59,9 +57,7 @@ export class SystemInfo extends plugin {
       return
     }
 
-    const data = codeCardData(command, ansi_up.ansi_to_html(output), await getBaiduLatency())
-    const img = await puppeteer.screenshot("Code", data)
-    await this.reply(img, true)
+    await this.reply(await renderCodeOutput(puppeteer, command, output), true)
   }
 
   async SystemInfo() {
@@ -73,6 +69,7 @@ export class SystemInfo extends plugin {
   }
 
   async SystemBench() {
+    if (!this.e.isMaster) return false
     if (Running) {
       await this.reply("正在测试，请稍等……", true)
       return false
