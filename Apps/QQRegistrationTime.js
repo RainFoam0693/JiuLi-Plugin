@@ -69,7 +69,7 @@ export class QQRegistrationTime extends plugin {
           pageGotoParams: { waitUntil: "networkidle2" }
         })
         if (!image) throw new Error("截图未返回图片")
-        await e.reply(image, true)
+        if (await e.reply(image, true) === false) throw new Error("图片发送失败")
       } catch (renderError) {
         logger.warn(`[JiuLi-Plugin][QQ账号档案] 图片渲染失败，已降级为文本：${renderError?.message || renderError}`)
         await e.reply([

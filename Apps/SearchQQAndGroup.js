@@ -1,5 +1,6 @@
 // 移植自 Bili-Plugin/apps/搜Q和群.js，无需安装 Bili-Plugin。
 import { createRequire } from 'node:module'
+import { queryOnce, QQQueryTimeout } from '../Model/QQQuery.js'
 
 const searchRule = /^#?搜([qQ群])\s*(\d*)\s*$/
 class CardError extends Error {}
@@ -133,7 +134,8 @@ export class SearchQQAndGroup extends plugin {
       return true
     }
     try {
-      const card = cardJson(await queryCard(bot, id, isGroup))
+      const card = await queryOnce(bot, `${isGroup ? 'group' : 'user'}:${id}`, async () =>
+        cardJson(await queryCard(bot, id, isGroup)))
       const result = await e.reply({ type: 'json', data: card })
       const failure = result?.error ?? result?.err
       if (result === false || (Array.isArray(failure) ? failure.length : failure)) {
@@ -141,7 +143,7 @@ export class SearchQQAndGroup extends plugin {
       }
     } catch (error) {
       logger.error('[搜Q和群]', error?.message || '接口调用失败')
-      const message = error instanceof CardError ? error.message : '名片查询或发送失败，请稍后重试'
+      const message = error instanceof CardError || error instanceof QQQueryTimeout ? error.message : '名片查询或发送失败，请稍后重试'
       await e.reply(message, true)
     }
     return true

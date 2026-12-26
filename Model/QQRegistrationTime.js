@@ -1,3 +1,5 @@
+import { queryOnce, waitForQQ } from "./QQQuery.js"
+
 const PROFILE_KEYS = [
   101, 102, 103, 105, 107, 20002, 20003, 20004,
   20009, 20011, 20020, 20021, 20026, 20031, 20037, 27394
@@ -73,9 +75,15 @@ export function getTargetQQ (event, match) {
 }
 
 export async function queryQQArchive (bot, target, options) {
-  const [profile, privileges, status] = isICQQ(bot)
-    ? await Promise.all([fetchICQQProfile(bot, target), fetchPrivileges(bot, target), fetchStatus(bot, target)])
-    : [await fetchOneBotProfile(bot, target), {}, null]
+  // 仅共享适配器返回的资料。备注权限和最终展示内容始终按每条消息分别计算。
+  const [profile, privileges, status] = await queryOnce(bot, `archive:${target}`, async () => {
+    if (!isICQQ(bot)) return [await fetchOneBotProfile(bot, target), {}, null]
+    return Promise.all([
+      fetchICQQProfile(bot, target),
+      waitForQQ(fetchPrivileges(bot, target), 9000).catch(() => ({})),
+      waitForQQ(fetchStatus(bot, target), 3500).catch(() => null)
+    ])
+  })
 
   if (!cleanText(profile.nickname) && !normalizeTimestamp(profile.regTimestamp)) return null
   return formatArchive(bot, target, profile, privileges, status, options)
@@ -84,7 +92,8 @@ export async function queryQQArchive (bot, target, options) {
 export function formatArchive (bot, target, profile, privileges = {}, status, { showRemark = false } = {}) {
   const registration = describeTimestamp(profile.regTimestamp, true)
   const avatarChanged = describeTimestamp(profile.avatarTimestamp)
-  const level = toNumber(profile.level)
+  const value = toNumber(profile.level)
+  const level = Number.isSafeInteger(value) && value >= 0 ? value : undefined
   const gender = formatGender(profile.sex)
   const regions = [profile.country, profile.province, profile.city].map(value => cleanText(value)).filter(Boolean)
   const location = [...new Set(regions)].join(" · ") || cleanText(profile.area) || "未公开"
@@ -403,9 +412,7 @@ function parseBirthday (value) {
 }
 
 function toNumber (value) {
-  if (typeof value === "bigint") {
-    return Number(value)
-  }
+  if (value == null || typeof value === "string" && !value.trim()) return undefined
   const number = Number(value)
   return Number.isFinite(number) ? number : undefined
 }
@@ -512,7 +519,10 @@ function levelBadges (level) {
   if (!Number.isInteger(level) || level < 0) {
     return []
   }
-  return levelCounts(level).flatMap(item => Array.from({ length: item.count }, () => ({
+  const counts = levelCounts(level)
+  // 异常等级只显示数字，避免按协议异常值分配大量图标。
+  if (counts.reduce((total, item) => total + item.count, 0) > 32) return []
+  return counts.flatMap(item => Array.from({ length: item.count }, () => ({
     icon: item.icon,
     label: item.label
   })))

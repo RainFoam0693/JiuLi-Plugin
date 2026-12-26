@@ -28,7 +28,7 @@ test("QQ 账号档案：图片成功、截图失败降级和背景下载超时",
   await fs.writeFile(path.join(root, "package.json"), '{"type":"module"}')
   await fs.writeFile(path.join(root, "lib", "puppeteer", "puppeteer.js"),
     "export default { screenshot: (...args) => globalThis.__jiuliTestScreenshot(...args) }")
-  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js", "Model/Background.js", "Model/ImageDownload.js"]) {
+  for (const entry of ["Apps/QQRegistrationTime.js", "Model/QQRegistrationTime.js", "Model/CardData.js", "Model/latency.js", "Model/Background.js", "Model/ImageDownload.js", "Model/QQQuery.js"]) {
     await fs.copyFile(path.join(source, entry), path.join(fixture, entry))
   }
   await fs.writeFile(path.join(fixture, "Resources", "Code", "bg", "fallback.png"), "local")
@@ -206,4 +206,55 @@ test("识别可查询的 OneBot 接口，排除只有通用 sendApi 的其他适
   }
   assert.equal(supportsQQArchive(bot), true)
   assert.equal((await queryQQArchive(bot, 12345)).registrationTime, "2020-09-13 20:26:40")
+})
+
+test("同一时间同一目标只查一次，群聊和私聊按各自权限展示备注", async () => {
+  let calls = 0
+  const bot = {
+    adapter: { name: "ICQQ" },
+    fl: new Map([[12345, { remark: "私聊备注" }]]),
+    async getProfile(target) {
+      calls++
+      return { nickname: "用户" + target, regTimestamp: 1600000000 }
+    }
+  }
+  const [privateData, publicData, other] = await Promise.all([
+    queryQQArchive(bot, 12345, { showRemark: true }),
+    queryQQArchive(bot, 12345),
+    queryQQArchive(bot, 56789)
+  ])
+  assert.equal(calls, 2)
+  assert.match(privateData.relationship, /私聊备注/)
+  assert.equal(publicData.relationship, "机器人好友")
+  assert.equal(other.nickname, "用户56789")
+  await queryQQArchive(bot, 12345)
+  assert.equal(calls, 3)
+})
+
+test("状态查询超时仍显示基础资料，异常等级不展开成大量徽章", async t => {
+  const original = globalThis.setTimeout
+  t.after(() => { globalThis.setTimeout = original })
+  globalThis.setTimeout = (fn, ms, ...args) => original(fn, ms === 3500 ? 5 : ms, ...args)
+  const bot = {
+    adapter: { name: "ICQQ" },
+    getStatusInfo: () => new Promise(() => {}),
+    getProfile: async () => ({ nickname: "测试", level: 2 ** 40, regTimestamp: 1600000000 })
+  }
+  const data = await queryQQArchive(bot, 12345)
+  assert.equal(data.nickname, "测试")
+  assert.equal(data.status, "协议未返回")
+  assert.deepEqual(data.levelBadges, [])
+})
+
+test("查询超时后可以重试，两个机器人账号的请求相互隔离", async t => {
+  const original = globalThis.setTimeout
+  t.after(() => { globalThis.setTimeout = original })
+  globalThis.setTimeout = (fn, ms, ...args) => original(fn, ms === 12000 ? 10 : ms, ...args)
+  const bot = { getStrangerInfo: () => new Promise(() => {}) }
+  const other = { getStrangerInfo: async () => ({ nickname: "other" }) }
+  const slow = queryQQArchive(bot, 12345)
+  assert.equal((await queryQQArchive(other, 12345)).nickname, "other")
+  await assert.rejects(slow, /超时/)
+  bot.getStrangerInfo = async () => ({ nickname: "retry" })
+  assert.equal((await queryQQArchive(bot, 12345)).nickname, "retry")
 })

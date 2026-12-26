@@ -56,6 +56,12 @@ test('搜 Q 和搜群', async t => {
     assert.equal(calls.length, 0)
     assert.deepEqual(await invoke(bot, '搜群12345', true), [{ type: 'json', data: JSON.stringify(card) }])
     assert.deepEqual(calls, [['ArkSharePeer', { group_id: '12345' }]])
+    const [a, b, denied] = await Promise.all([
+      invoke(bot, '搜群12345', true), invoke(bot, '搜群12345', true), invoke(bot, '搜群12345')
+    ])
+    assert.deepEqual(a, b)
+    assert.match(denied[0], /仅主人/)
+    assert.equal(calls.length, 2)
     bot.sendApi = async () => ({ data: { arkMsg: 'invalid' } })
     assert.match((await invoke(bot, '搜群12345', true))[0], /格式无效/)
     bot.sendApi = async () => ({ status: 'failed', retcode: 1404 })
