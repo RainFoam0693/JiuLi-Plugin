@@ -12,7 +12,7 @@ function dataUrl(mime, buffer) {
   return `data:${mime};base64,${buffer.toString("base64")}`
 }
 
-async function localBackground() {
+export async function localBackground() {
   try {
     const files = (await fs.readdir(directory)).filter(name => mimeTypes.has(path.extname(name).toLowerCase()))
     if (!files.length) return ""

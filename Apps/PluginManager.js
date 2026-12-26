@@ -5,7 +5,9 @@ const { execFile } = require('child_process')
 import { fetchPluginIndex, repositoryUrl } from '../Model/PluginIndex.js'
 import { detectRepositoryAccess } from '../Model/RepositoryAccess.js'
 import { publicCloneProxy } from '../Model/CloneProxy.js'
-import { buildSearchPages, buildMarketPage, buildInstalledPage } from '../Model/PluginSearch.js'
+import { PAGE_SIZE, SEARCH_LIMIT, buildSearchPages, buildMarketPage, parseRepositorySearch, searchRepositories } from '../Model/PluginSearch.js'
+import { localBackground } from '../Model/Background.js'
+import { loadInstalledPage, isProtectedDirectory } from '../Model/InstalledPlugins.js'
 import puppeteer from '../../../lib/puppeteer/puppeteer.js'
 import { randomUUID } from 'node:crypto'
 import { isOfficialQQBot, inspectInstallerCallback, listButtons, installedButtons, searchButtons, replyWithInstallerButtons } from '../Model/InstallerButtons.js'
@@ -13,6 +15,28 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { parse, stringify } from 'yaml'
+
+const htmlDir = fileURLToPath(new URL('../Resources/PluginSearch/', import.meta.url))
+
+// 宿主会保留渲染后的 HTML。并发截图各占一个文件，完成后下次复用。
+const activeRenders = new Set()
+async function renderPluginCard(name, data, background) {
+  let slot = 0
+  while (activeRenders.has(slot)) slot++
+  activeRenders.add(slot)
+  try {
+    const image = await puppeteer.screenshot(`JiuLi-Plugin/${name}`, {
+      ...data, tplFile: path.join(htmlDir, 'PluginSearch.html'), htmlDir,
+      background: background ?? await localBackground(),
+      saveId: `card-${slot}`, imgType: 'png', deviceScaleFactor: 2,
+      pageGotoParams: { waitUntil: 'load' }
+    })
+    if (!image) throw new Error('渲染服务未返回图片')
+    return image
+  } finally {
+    activeRenders.delete(slot)
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -201,9 +225,9 @@ export class PluginManager extends plugin {
         { reg: '^#插件(切换|换)分支(.*)$', fnc: 'switchPluginBranch' },
         { reg: '^#(删除|卸载)插件(.*)$', fnc: 'uninstallPlugin' },
         { reg: '^#搜索插件(.*)$', fnc: 'searchPlugin' },
-        { reg: '^#搜索(github|gitcode)?仓库(.+)$', fnc: 'searchRepository' },
-        { reg: '^#[Gg][Ii][Tt][Hh][Uu][Bb]搜索(.+)$', fnc: 'searchRepositoryShort' },
-        { reg: '^#[Gg][Ii][Tt][Cc][Oo][Dd][Ee]搜索(.+)$', fnc: 'searchRepositoryShort' },
+        { reg: '^#搜索([Gg][Ii][Tt](?:[Hh][Uu][Bb]|[Cc][Oo][Dd][Ee]))?仓库(.+)$', fnc: 'searchRepository' },
+        { reg: '^#[Gg][Ii][Tt][Hh][Uu][Bb]搜索(.+)$', fnc: 'searchRepository' },
+        { reg: '^#[Gg][Ii][Tt][Cc][Oo][Dd][Ee]搜索(.+)$', fnc: 'searchRepository' },
         { reg: '^#插件管理器(重置|初始化)(配置)?$', fnc: 'resetConfig' },
         { reg: '^#插件管理器重载配置$', fnc: 'reloadConfigCommand' }
       ]
@@ -276,8 +300,8 @@ export class PluginManager extends plugin {
   /** 官机回调不一定带 group/friend 转发对象，不能依赖 makeForwardMsg。 */
   async sendManagerEntries(e, entries) {
     if (isOfficialQQBot(e)) {
-      for (let i = 0; i < entries.length; i += 6) {
-        await e.reply(entries.slice(i, i + 6).map(item => item.message).join('\n\n'))
+      for (let i = 0; i < entries.length; i += PAGE_SIZE) {
+        await e.reply(entries.slice(i, i + PAGE_SIZE).map(item => item.message).join('\n\n'))
       }
       return true
     }
@@ -582,7 +606,7 @@ export class PluginManager extends plugin {
     return str.replace(/:[^@]+@/g, ':***@')
   }
 
-  /* ================= 原有展示与搜索逻辑 (保持原样) ================= */
+  /* ================= 展示与搜索 ================= */
 
   async showPluginList(e) {
     if (!this.checkPermission(e)) return false
@@ -594,18 +618,12 @@ export class PluginManager extends plugin {
       }
 
       const page = Math.max(1, Number(e.msg.match(/\d+$/)?.[0] || 1))
-      const total = Math.ceil(pluginsList.length / 6)
+      const total = Math.ceil(pluginsList.length / PAGE_SIZE)
       const data = buildMarketPage(pluginsList, page)
       if (!data) return e.reply(`共 ${total} 页，请使用 #插件列表页码`)
-      const htmlDir = fileURLToPath(new URL('../Resources/PluginSearch/', import.meta.url))
       let image
       try {
-        image = await puppeteer.screenshot('JiuLi-Plugin/PluginMarket', {
-          ...data, tplFile: path.join(htmlDir, 'PluginSearch.html'), htmlDir,
-          saveId: randomUUID(), imgType: 'png', deviceScaleFactor: 2,
-          pageGotoParams: { waitUntil: 'load' }
-        })
-        if (!image) throw new Error('渲染服务未返回图片')
+        image = await renderPluginCard('PluginMarket', data)
       } catch (error) {
         logger.error(`[插件管理器] 市场图片生成失败：${error.message}`)
         await e.reply('市场图片生成失败，暂以文字显示。')
@@ -621,7 +639,7 @@ export class PluginManager extends plugin {
 
     } catch (error) {
       logger.error(`[插件管理器] 获取插件列表失败: ${error.message}`)
-      e.reply(`获取插件列表失败: ${error.message}`)
+      return e.reply(`获取插件列表失败: ${error.message}`)
     }
   }
 
@@ -644,29 +662,21 @@ export class PluginManager extends plugin {
 
       if (result.length === 0) return e.reply(`未搜索到包含 "${keyword}" 的插件！`)
 
-      const htmlDir = fileURLToPath(new URL('../Resources/PluginSearch/', import.meta.url))
       let images
       try {
         images = []
         const pages = buildSearchPages(result, keyword)
         const requestedPage = Math.max(1, Math.min(pages.length, Number(searchPage) || 1))
-        for (const data of pages.filter(data => !isOfficialQQBot(e) || data.page === requestedPage)) {
-          const image = await puppeteer.screenshot('JiuLi-Plugin/PluginSearch', {
-            ...data,
-            tplFile: path.join(htmlDir, 'PluginSearch.html'),
-            htmlDir,
-            saveId: `${randomUUID()}-${data.page}`,
-            imgType: 'png',
-            deviceScaleFactor: 2,
-            pageGotoParams: { waitUntil: 'load' }
-          })
-          if (!image) throw new Error('渲染服务未返回图片')
+        const visible = isOfficialQQBot(e) ? [pages[requestedPage - 1]] : pages
+        const background = await localBackground()
+        for (const data of visible) {
+          const image = await renderPluginCard('PluginSearch', data, background)
           images.push({ image, data })
         }
       } catch (error) {
         logger.error(`[插件管理器] 搜索结果图片渲染失败：${error.message}`)
         await e.reply('搜索图片生成失败，已改为文字结果。')
-        const messages = result.slice(0, 30).map(item => ({
+        const messages = result.slice(0, SEARCH_LIMIT).map(item => ({
           user_id: e.self_id,
           message: `插件名称: ${item.pluginname}\n作者: ${item.author || '未知'}\n简介: ${item.describe || '无'}\nURL: ${item.url}\n安装指令: #安装插件 ${item.pathname}`
         }))
@@ -678,7 +688,7 @@ export class PluginManager extends plugin {
 
     } catch (error) {
       logger.error(`[插件管理器] 搜索插件失败: ${error.message}`)
-      e.reply(`搜索插件失败: ${error.message}`)
+      return e.reply(`搜索插件失败: ${error.message}`)
     }
   }
 
@@ -686,52 +696,13 @@ export class PluginManager extends plugin {
     if (!this.checkPermission(e)) return false
 
     try {
-      // 确保插件目录存在
-      if (!fs.existsSync(CONFIG.pluginsDir)) {
-        return e.reply('插件目录不存在')
-      }
-
-      const files = fs.readdirSync(CONFIG.pluginsDir, { withFileTypes: true })
-      const directories = files
-        .filter(d => d.isDirectory() && !CONFIG.protectedPlugins.includes(d.name))
-        .map(d => d.name)
-
-      if (directories.length === 0) {
-        return e.reply('暂无已安装的插件')
-      }
-
-      // 索引不可用时仍展示本地插件；优先用索引补充名称、作者和简介。
-      const cloudPluginsList = await this.fetchPluginList().catch(error => {
-        logger.warn(`[插件管理器] 索引不可用，改用本地插件信息：${error.message}`)
-        return []
-      })
-      const entries = directories.sort((a, b) => a.localeCompare(b)).map(dirName => {
-        const remote = cloudPluginsList.find(item =>
-          [item.pathname, ...(item.aliases || [])].some(name => name.toLowerCase() === dirName.toLowerCase()))
-        let metadata = {}
-        try { metadata = JSON.parse(fs.readFileSync(path.join(CONFIG.pluginsDir, dirName, 'package.json'), 'utf8')) } catch {}
-        const author = typeof metadata.author === 'string' ? metadata.author : metadata.author?.name
-        return {
-          pathname: dirName,
-          pluginname: remote?.pluginname || metadata.name || dirName,
-          author: remote?.author || author || '未知作者',
-          describe: remote?.describe || metadata.description || '本地插件，暂无简介。',
-          category: remote?.category || '本地插件'
-        }
-      })
       const page = Math.max(1, Number(e.msg?.match(/\d+$/)?.[0] || 1))
-      const data = buildInstalledPage(entries, page)
-      const total = Math.ceil(entries.length / 6)
+      const { entries, data, total } = await loadInstalledPage(CONFIG, page, () => this.fetchPluginList())
+      if (!entries.length) return e.reply('暂无已安装的插件')
       if (!data) return e.reply(`共 ${total} 页，请使用 #已安装插件页码`)
-      const htmlDir = fileURLToPath(new URL('../Resources/PluginSearch/', import.meta.url))
       let image
       try {
-        image = await puppeteer.screenshot('JiuLi-Plugin/InstalledPlugins', {
-          ...data, tplFile: path.join(htmlDir, 'PluginSearch.html'), htmlDir,
-          saveId: randomUUID(), imgType: 'png', deviceScaleFactor: 2,
-          pageGotoParams: { waitUntil: 'load' }
-        })
-        if (!image) throw new Error('渲染服务未返回图片')
+        image = await renderPluginCard('InstalledPlugins', data)
       } catch (error) {
         logger.error(`[插件管理器] 已安装插件图片生成失败：${error.message}`)
         await e.reply('图片生成失败，暂以文字显示。')
@@ -744,8 +715,9 @@ export class PluginManager extends plugin {
       return replyWithInstallerButtons(e, image, installedButtons(e, data, entries, CONFIG.protectedPlugins))
 
     } catch (error) {
+      if (error.code === 'ENOENT') return e.reply('插件目录不存在')
       logger.error(`[插件管理器] 获取已安装插件失败: ${error.message}`)
-      e.reply(`获取已安装插件失败: ${error.message}`)
+      return e.reply(`获取已安装插件失败: ${error.message}`)
     }
   }
 
@@ -771,7 +743,7 @@ export class PluginManager extends plugin {
       if (/[\\/\x00-\x1F\x7F]/.test(name) || name === '.' || name === '..' || path.basename(name) !== name) {
         return e.reply('插件名称格式不正确')
       }
-      if (CONFIG.protectedPlugins.includes(name)) {
+      if (isProtectedDirectory(name, CONFIG.protectedPlugins)) {
         return e.reply('核心组件不支持自动换分支')
       }
 
@@ -990,18 +962,20 @@ export class PluginManager extends plugin {
       const name = match[2].trim()
       if (!name) return e.reply('请提供要卸载的插件名称')
 
-      if (CONFIG.protectedPlugins.includes(name)) {
+      if (isProtectedDirectory(name, CONFIG.protectedPlugins)) {
         return e.reply('禁止卸载核心组件')
       }
 
       if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') return e.reply('插件名称格式不正确')
       const pluginPath = path.join(CONFIG.pluginsDir, name)
-      if (fs.existsSync(pluginPath) && fs.lstatSync(pluginPath).isSymbolicLink()) return e.reply('不支持卸载符号链接目录')
-      if (!fs.existsSync(pluginPath)) {
-        return e.reply('插件不存在')
-      }
+      const entry = await fs.promises.lstat(pluginPath).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (!entry) return e.reply('插件不存在')
+      if (entry.isSymbolicLink()) return e.reply('不支持卸载符号链接目录')
+      if (!entry.isDirectory()) return e.reply('目标不是插件目录')
 
-      fs.rmSync(pluginPath, { recursive: true, force: true })
+      await fs.promises.rm(pluginPath, { recursive: true })
       await e.reply(`插件 [${name}] 卸载成功`)
     } catch (error) {
       logger.error(`[插件管理器] 卸载插件失败: ${error.message}`)
@@ -1059,126 +1033,26 @@ export class PluginManager extends plugin {
     }
   }
 
-  /**
-   * 搜索GitHub、Gitcode仓库（简短命令）
-   * 指令：
-   *   #github搜索 <关键词> (支持大小写)
-   *   #gitcode搜索 <关键词> (支持大小写)
-   */
-  async searchRepositoryShort(e) {
-    if (!this.checkPermission(e)) return false
-
-    // 提取平台名（不区分大小写）
-    const rawMsg = e.msg.toLowerCase()
-    let platform = ''
-    if (rawMsg.includes('github')) platform = 'github'
-    else if (rawMsg.includes('gitcode')) platform = 'gitcode'
-
-    if (!platform) return false
-
-    const keyword = e.msg.replace(/^#[Gg][Ii][Tt](?:[Hh][Uu][Bb]|[Cc][Oo][Dd][Ee])搜索/, '').trim()
-    if (!keyword) return e.reply('请提供要搜索的仓库名称')
-
-    const platformName = {
-      'github': 'GitHub',
-      'gitcode': 'Gitcode'
-    }[platform]
-
-    await e.reply(`正在${platformName}搜索仓库: ${keyword}，请稍候...`)
-
-    let results = []
-    if (platform === 'github') {
-      const repos = await this.searchGitHub(keyword).catch(error => { logger.error(error); return [] })
-      results = repos.map(r => ({ ...r, platform: 'GitHub' }))
-    } else if (platform === 'gitcode') {
-      const repos = await this.searchGitcode(keyword).catch(error => { logger.error(error); return [] })
-      results = repos.map(r => ({ ...r, platform: 'Gitcode' }))
-    }
-
-    if (results.length === 0) {
-      return e.reply(`在${platformName}未找到与 "${keyword}" 相关的仓库`)
-    }
-
-    const msgList = results.slice(0, 15).map(repo => ({
-      user_id: e.self_id,
-      message: `平台: ${repo.platform}\n仓库名: ${repo.name}\n作者: ${repo.owner}\n描述: ${repo.description || '无'}\nURL: ${repo.url}\n安装指令: #安装插件 ${repo.url}`
-    }))
-
-    const msg = e.isGroup ? await e.group.makeForwardMsg(msgList) : await e.friend.makeForwardMsg(msgList)
-    await e.reply(msg)
-  }
-
-  /**
-   * 搜索GitHub、Gitcode仓库
-   * 指令：
-   *   #搜索仓库 <关键词> - 搜索所有平台
-   *   #搜索github仓库 <关键词> - 只搜索GitHub
-   *   #搜索gitcode仓库 <关键词> - 只搜索Gitcode
-   */
+  /** 两种指令共用一个索引和消息发送逻辑，官机没有转发接口时也能展示。 */
   async searchRepository(e) {
     if (!this.checkPermission(e)) return false
-
-    const match = e.msg.match(/^#搜索(github|gitcode)?仓库(.+)$/)
-    if (!match) return false
-
-    const platform = match[1] ? match[1].toLowerCase() : 'all'
-    const keyword = match[2].trim()
+    const query = parseRepositorySearch(e.msg)
+    if (!query) return false
+    const { platform, keyword } = query
     if (!keyword) return e.reply('请提供要搜索的仓库名称')
-
-    const platformName = {
-      'github': 'GitHub',
-      'gitcode': 'Gitcode',
-      'all': '所有平台'
-    }[platform]
-
-    await e.reply(`正在${platformName}搜索仓库: ${keyword}，请稍候...`)
-
-    const results = []
-
-    // 根据指定平台搜索
-    if (platform === 'all') {
-      const [githubRes, gitcodeRes] = await Promise.allSettled([
-        this.searchGitHub(keyword),
-        this.searchGitcode(keyword)
-      ])
-      if (githubRes.status === 'fulfilled') results.push(...githubRes.value.map(r => ({ ...r, platform: 'GitHub' })))
-      if (gitcodeRes.status === 'fulfilled') results.push(...gitcodeRes.value.map(r => ({ ...r, platform: 'Gitcode' })))
-    } else if (platform === 'github') {
-      const repos = await this.searchGitHub(keyword).catch(error => { logger.error(error); return [] })
-      results.push(...repos.map(r => ({ ...r, platform: 'GitHub' })))
-    } else if (platform === 'gitcode') {
-      const repos = await this.searchGitcode(keyword).catch(error => { logger.error(error); return [] })
-      results.push(...repos.map(r => ({ ...r, platform: 'Gitcode' })))
+    await e.reply(`正在${platform}搜索仓库: ${keyword}，请稍候...`)
+    let results
+    try {
+      results = searchRepositories(await this.fetchPluginList(), query)
+    } catch (error) {
+      logger.error(`[插件管理器] 搜索仓库失败：${error.message}`)
+      return e.reply('仓库索引暂时不可用，请稍后重试')
     }
-
-    if (results.length === 0) {
-      return e.reply(`在${platformName}未找到与 "${keyword}" 相关的仓库`)
-    }
-
-    const msgList = results.slice(0, 15).map(repo => ({
+    if (!results.length) return e.reply(`在${platform}未找到与 "${keyword}" 相关的仓库`)
+    return this.sendManagerEntries(e, results.map(repo => ({
       user_id: e.self_id,
-      message: `平台: ${repo.platform}\n仓库名: ${repo.name}\n作者: ${repo.owner}\n描述: ${repo.description || '无'}\nURL: ${repo.url}\n安装指令: #安装插件 ${repo.url}`
-    }))
-
-    const msg = e.isGroup ? await e.group.makeForwardMsg(msgList) : await e.friend.makeForwardMsg(msgList)
-    await e.reply(msg)
-  }
-
-  /** 平台搜索只筛选接口索引中的仓库。 */
-  async searchGitHub(query) {
-    return this.searchIndexedRepositories(query, 'github.com')
-  }
-
-  async searchGitcode(query) {
-    return this.searchIndexedRepositories(query, 'gitcode.com')
-  }
-
-  async searchIndexedRepositories(query, host) {
-    const list = await this.fetchPluginList()
-    const keyword = query.toLowerCase()
-    return list.filter(item => new URL(item.url).hostname === host &&
-      [item.pluginname, item.pathname, item.author, item.describe].some(value => value.toLowerCase().includes(keyword)))
-      .slice(0, 15).map(item => ({ name: item.pluginname, owner: item.author, description: item.describe, url: item.url }))
+      message: `平台: ${repo.platform}\n仓库名: ${repo.pluginname}\n作者: ${repo.author}\n描述: ${repo.describe || '无'}\nURL: ${repo.url}\n安装指令: #安装插件 ${repo.url}`
+    })))
   }
 
   async fetchPluginList() {
